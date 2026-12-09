@@ -35,14 +35,16 @@ Our formula works differently—it compares **teamwork between sensors**:
 
 ## 3. Tab-by-Tab Guide: What Each Sheet Tells You
 
-### 📄 Tab 1: `1_Trip_Events_Summary_10s` — *"The Historical Incident Report"*
-**What it is:** A 13-row summary of every time the turbine stopped over the last year.
+### 📄 Tab 1: `1_Trip_Events_Summary_10s` — *"The Historical Incident Report & Exact `t-0` Trip Marker"*
+**What it is:** A 13-row summary of every time the turbine stopped over the last year, including the **exact sensor name and value transition (`t-10s → t-0`) used to mark `t-0`**.
+- **Columns D, E & F (`t-0 Trip Marker Sensor Name`, `t-0 Detection Rule`, and `Sensor Value Used to Mark t-0`):**
+  - Shows the exact sensor name (`Fuel Gas Stop/Speed Ratio Valve Position (SRV)` and `HP Shaft Magnetic Speed Pick Up`), the trigger rule (`SRV drops below 15.0% OR HP Speed drops > 150 RPM in 10s`), and the exact before-and-after reading at `t-10s → t-0` (for example, in **Event #4**: `SRV: 41.12% → -2.81% (Δ=-43.93% in 10s) | HP Speed: 5129.1 → 4951.9 RPM`).
 - **Why some rows are highlighted in Red (`Event #4` and `Event #5` on Jan 5, 2026):**
   - **White/Grey rows (11 events) = Planned or Controlled Stops:** Like pulling your car over and turning the key off smoothly (the fuel valve steps down gently over 3 minutes).
   - **Red rows (2 events) = Sudden Emergency Trips:** Like the car's emergency brakes slamming on at full highway speed (`Fuel Valve` slams to `0%` in 10 seconds).
 - **The Most Important Columns for Management:**
-  - **Column N (`Earliest Precursor Lead Time`):** Shows **how many minutes in advance** the warning sensors spotted trouble before the turbine actually stopped (typically **12 to 39 minutes early**).
-  - **Column P (`Top 3 Early-Warning Sensors`):** Names the exact 3 sensors that raised their hand first before that stop.
+  - **Column Q (`Earliest Precursor Lead Time`):** Shows **how many minutes in advance** the warning sensors spotted trouble before the turbine actually stopped (typically **12 to 39 minutes early**).
+  - **Column S (`Top 3 Early-Warning Sensors`):** Names the exact 3 sensors that raised their hand first before that stop.
 
 ---
 
@@ -130,4 +132,30 @@ Our formula works differently—it compares **teamwork between sensors**:
     - **Column H:** Exact Optimum Sweet Spot Target ($\hat{Y}$)
     - **Columns I & J:** Minimum and Maximum Green Sweet-Spot boundaries ($\hat{Y} - 2\sigma_r$ to $\hat{Y} + 2\sigma_r$)
     - **Columns N & O:** Live status (`IN SWEET SPOT (OPTIMAL)` vs. `SLIGHT DRIFT` vs. `EARLY WARNING`) and exact operator guidance.
+
+---
+
+### 📄 Tab 7: `7_Contributor_Signal_Overlays` — *"Proving the Warning Signal Is Real by Overlaying Multiple Trips"*
+**What it is:** If a sensor acts strangely before just *one* trip, someone might ask: *"Was that just a coincidence?"* To prove the warning signals are genuine, **Tab 7 groups all 26 sensors from Tab 2 (`2_Trip_Contributor_Sensors`) into 6 Physical Precursor Clusters + the 4 `t-0` Trip Execution Markers, and overlays multiple independent trip events that share the same contributor sensor on the exact same 40-minute countdown clock (`t = -2400s` down to `t = 0s`)**.
+- **Section 1 (Rows 4–12) — *"Executive Signal Validity Summary & How All 26 Tab 2 Sensors Are Grouped"*:**
+  - **Column B (`Lead Sensor Plotted in Overlay Chart`):** The #1 lead sensor plotted in that group's overlay chart.
+  - **Column C (`All Tab 2 Sensors Grouped in This Cluster`):** Lists the exact Tab 2 Sensor IDs (`#1` to `#26`) and names grouped into that cluster (accounting for all 26/26 sensors in Tab 2).
+  - **Column E (`Remarks: How & Why These Sensors Are Grouped in the Same Group`):** Plain-English engineering and correlation explanation ($r = 0.89 \text{ to } 0.9999$) of why those partner sensors move together on the same pipe, DGS skid, exhaust ring, or lubrication loop.
+  - Shows that in **100% of the overlaid events (`5/5` or `6/6` events per group)**, the contributor sensor crosses the warning threshold (`|Z| >= 3.0σ`) between **12 and 39 minutes before `t-0`**.
+- **Section 2 (Rows 15+) — *"Side-by-Side 10-Second Overlay Tables & Embedded Excel Line Charts"*:**
+  - Each group header banner also repeats the exact list of **Tab 2 Sensors Grouped Here** and the **Grouping Remark**.
+  - Aligns the 10-second readings of all matching events side-by-side from `-2400s (-40 min)` to `0s (t-0)` alongside **embedded Excel Multi-Series Line Charts**.
+  - **Tip — How to Hide the `Multi-Event Overlay Mean |Z|` Line:** Click any chart in Tab 7 $\rightarrow$ click the **Funnel (`Chart Filters`)** icon on the top-right corner of the chart $\rightarrow$ uncheck `Multi-Event Overlay Mean |Z|` $\rightarrow$ click **Apply** (or simply hide the Mean column in the table).
+
+---
+
+### 📄 Tabs 8 to 20: `Ev01_10s_20251007` through `Ev13_10s_20260902` (13 Sheets) — *"Complete 10-Second Data for 40 Minutes Prior to Every Trip Event"*
+**What they are:** 13 dedicated sheets—one for each of the 13 stop/trip events—listing the complete **10-second interval telemetry for the full 40 minutes prior to `t-0` (`-2400s` to `0s`, plus `+300s` post-trip coastdown)**.
+- **How to read each event sheet:**
+  - **Row 2 (Red Banner):** States the exact **`t-0` Trip Marker Sensor Name**, **Detection Rule**, and **Value Transition (`t-10s → t-0`)** that marked `t = 0s` for that specific event.
+  - **Row 3 (Blue Banner):** Lists the **Top 3 Early-Warning Contributor Sensors** and how many minutes before `t-0` they triggered.
+  - **Columns B & C (`Seconds to t-0` & `Minutes to t-0`):** Countdown clock from `-2400s (-40.00 min)` down to `0s (0.00 min)`.
+  - **Column D (`Event Phase & t-0 Trip Marker`):** Flags every 10-second row as `🟢 NORMAL`, `🟡 EARLY WARNING (|Z|>=3)`, `🟠 PRE-TRIP ANOMALY ACTIVE (|Z|>=4)`, or `🔴 EXACT t-0 TRIP EVENT`.
+  - **Columns E, F & G (`Top 1, Top 2, Top 3 Z-Scores`):** Shows the live anomaly severity scores of that event's top 3 contributor sensors at every 10-second step, followed by all 26 watchdog sensors in engineering units.
+
 

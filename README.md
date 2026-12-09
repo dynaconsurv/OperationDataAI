@@ -1,25 +1,26 @@
-# PTTEP Gas Turbine (GT-2420A) PI Analytics Framework
+# PTTEP Gas Turbine (GT-2420A) PI Analytics & Predictive Digital Twin Framework
 
-An enterprise Python framework and interactive dashboard developed for **PTTEP** to ingest historical sensor data from **OSIsoft PI Web API**, compute statistical operating limits (**Normal, HH, H, L, LL**), persist thresholds to an enterprise SQL database with change-detection deduplication, perform multi-sensor **Many-to-Many correlation analysis**, and provide an extensible foundation for predictive maintenance.
+An enterprise Python analytics framework, **FastAPI REST service**, **Streamlit dashboard**, and **Trip-Focused Monitoring toolkit** developed for **PTTEP** (BORF Field — Asset `GT-2420A`, Equipment Type `GTG`) to:
+1. Ingest historical & high-resolution (`1m`, `5m`, `10s`) telemetry from **OSIsoft PI Web API** with streaming Apache Parquet checkpointing.
+2. Compute statistical operating limits (**Normal, HH, H, L, LL**) and persist asset hierarchies, 158-sensor **Precursor Family** mappings, and predictive advisories to a relational **SQLite / MS SQL Server** database.
+3. Perform **Many-to-Many Pearson/Spearman correlation analysis** and calibrate a 158-sensor **CorrelationDigitalTwin** (Ridge Regression virtual sensing) for early-warning anomaly detection and dynamic **"Sweet Spot"** operating envelopes.
+4. Serve live advisory payloads and **Sunburst visualization JSON** (`/module/sunburst/{field}/{equipment_name}`) to OSIsoft PI Vision and frontend dashboards.
 
 ---
 
 ## 📑 Table of Contents
 1. [System Architecture](#system-architecture)
-2. [Project Structure](#project-structure)
+2. [Project Structure & Key Deliverables](#project-structure--key-deliverables)
 3. [Module Details](#module-details)
-   - [Module 1: PI Ingestion & Operating Limits Engine](#module-1-pi-ingestion--operating-limits-engine)
-   - [Module 2: Multi-Sensor Many-to-Many Correlation Engine](#module-2-multi-sensor-many-to-many-correlation-engine)
-   - [Module 3: Prediction Engine (Framework Architecture)](#module-3-prediction-engine-framework-architecture)
-4. [Installation & Setup](#installation--setup)
-5. [How to Run](#how-to-run)
-   - [Interactive Web Application (Streamlit)](#interactive-web-application-streamlit)
-   - [Command-Line Interface (CLI)](#command-line-interface-cli)
-6. [Live Ingestion Transition Guide (1-Day Test → 12-Month Run)](#live-ingestion-transition-guide)
-7. [Configuration Management (`config.json`)](#configuration-management)
-8. [Database Schema & Deduplication Logic](#database-schema--deduplication-logic)
-9. [Verification & Automated Tests](#verification--automated-tests)
-10. [Troubleshooting & FAQ](#troubleshooting--faq)
+   - [Module 1: PI Ingestion, Streaming Parquet & SQL Storage](#module-1-pi-ingestion-streaming-parquet--sql-storage)
+   - [Module 2: Multi-Sensor Correlation & Precursor Families](#module-2-multi-sensor-correlation--precursor-families)
+   - [Module 3: CorrelationDigitalTwin, 10s Trip Forensics & Sweet Spot Guide](#module-3-correlationdigitaltwin-10s-trip-forensics--sweet-spot-guide)
+   - [REST API Service (FastAPI & Sunburst Module)](#rest-api-service-fastapi--sunburst-module)
+4. [Database Schema & ERD](#database-schema--erd)
+5. [Installation & How to Run](#installation--how-to-run)
+6. [Scenario (Q&A Knowledge Base)](#scenario-qa-knowledge-base)
+7. [Verification & Automated Tests](#verification--automated-tests)
+8. [Troubleshooting & FAQ](#troubleshooting--faq)
 
 ---
 
@@ -30,420 +31,216 @@ flowchart TD
     subgraph PI_System [OSIsoft PI System]
         PI_API["PI Web API\nhttps://kul-pivision.pttep.com/piwebapi/"]
         PI_AF["PI AF Database\n\\\\KUL-PIAF\\GEG RPM\\"]
-        TAGS["162 Sensor Attributes\nAsset: GT-2420A"]
+        TAGS["158 Active Sensor Attributes\nPTTEP -> BORF -> GTG -> GT-2420A"]
     end
 
-    subgraph Config_JSON [JSON Configuration Layer]
-        C1["config/config.json\n(PI, SQL, Limit Parameters)"]
-        C2["config/sensors.json\n(162 Sensor Paths & Metadata)"]
-        C3["config/last_run_meta.json\n(Runtime Metrics & Status)"]
-    end
-
-    subgraph Module1 [Module 1: Ingestion & Limits Engine]
-        PI_CLIENT["PI Web API Client\n(Live Batch & Safe Mock Engine)"]
-        PKL_STORE["Pickle Cache Storage\ndata/historical_data.pkl"]
+    subgraph Module1 [Module 1: Ingestion & Storage]
+        PI_CLIENT["PI Web API Client\n(Batch, Throttling, Streaming float32 Parquet)"]
+        PARQUET["Apache Parquet Storage\ndata/historical_data.parquet\ndata/trip_events_10s_combined.parquet"]
         STAT_ENG["Statistical Limits Engine\n(Normal, HH, H, L, LL)"]
-        SQL_ENG["SQL Storage Manager\n(Change-Detection Deduplication)"]
+        SQL_ENG["SQL Storage Manager\n(MS SQL Server / SQLite Fallback)"]
     end
 
-    subgraph SQL_Database [Database Persistence]
-        DB_TABLE[("SQL Table: operating_limits\n(id, af_path, value, type, updated_at)")]
-        DB_BACKEND["MS SQL Server (User: pi-ai)\nor SQLite Fallback"]
+    subgraph SQL_Database [Relational Database: data/operating_limits.db]
+        ASSET_DB[("Asset & Precursor Mapping\noperators -> fields -> equipment_types -> equipment\nsubsystems, precursor_families, functional_sub_clusters, sensors")]
+        LIMITS_DB[("operating_limits &\npredictive_advisories")]
     end
 
-    subgraph Module2 [Module 2: Correlation Engine]
-        CORR_ENG["Pearson / Spearman\nCorrelation Engine"]
-        HEATMAP["Many-to-Many Heatmap\n& Top Coupled Pairs"]
-        CLUSTERING["ML Hierarchical Clustering"]
+    subgraph Module2_3 [Modules 2 & 3: Correlation, Digital Twin & Trip Forensics]
+        CORR_ENG["Pearson / Spearman\nCorrelation & 10s Lead/Lag"]
+        TWIN["CorrelationDigitalTwin\n(models/gt2420a_digital_twin.pkl)"]
+        EXCEL["Trip-Focused Excel Workbooks\n(21-Tab Monitoring, Overlays & Sweet Spot)"]
     end
 
-    subgraph Module3 [Module 3: Prediction Engine]
-        ANOMALY["Isolation Forest\nMultivariate Anomaly Detector"]
-        FORECAST["24-Hour Parameter\nForecasting Stub"]
+    subgraph Interfaces [REST API, Streamlit UI & CLI]
+        API["⚡ FastAPI Service (src/api/app.py)\n/api/v1/advisory/latest\n/module/sunburst/borf/GT-2420A"]
+        UI["📊 Streamlit App (app.py)"]
+        CLI["💻 CLI Runner (main.py)"]
     end
 
-    subgraph UI_Layer [Streamlit UI & CLI]
-        DASHBOARD["📊 Operating Dashboard"]
-        SETTINGS["⚙️ Settings Page"]
-        CLI["💻 main.py CLI Runner"]
-    end
-
-    PI_AF --> PI_API
-    TAGS --> PI_API
-    C1 & C2 --> PI_CLIENT
-    PI_API -.->|Live Ingestion| PI_CLIENT
-    PI_CLIENT -->|Serialize Telemetry| PKL_STORE
-    PKL_STORE --> STAT_ENG
-    STAT_ENG -->|5 Operating Limits| SQL_ENG
-    SQL_ENG -->|Deduplicated Insert| DB_TABLE
-    DB_TABLE --> DB_BACKEND
-    SQL_ENG -->|Update Stats| C3
-
-    PKL_STORE --> CORR_ENG
-    CORR_ENG --> HEATMAP & CLUSTERING
-
-    PKL_STORE --> ANOMALY & FORECAST
-
-    C3 & DB_TABLE --> DASHBOARD
-    C1 <--> SETTINGS
+    PI_AF & TAGS --> PI_API
+    PI_API -->|Live Pull 1m / 5m / 10s| PI_CLIENT
+    PI_CLIENT --> PARQUET
+    PARQUET --> STAT_ENG --> SQL_ENG
+    SQL_ENG --> LIMITS_DB & ASSET_DB
+    PARQUET --> CORR_ENG & TWIN
+    TWIN & CORR_ENG --> EXCEL
+    TWIN & ASSET_DB & LIMITS_DB --> API
+    PARQUET & LIMITS_DB --> UI & CLI
 ```
 
 ---
 
-## 📂 Project Structure
+## 📂 Project Structure & Key Deliverables
 
 ```
 PTTEP AI/
 ├── config/
-│   ├── config.json              # PI API, SQL connection, statistical parameters
-│   ├── sensors.json             # 162 GT-2420A AF attributes across 10 subsystems
-│   └── last_run_meta.json       # Metadata for dashboard (last pull, time taken, counts)
+│   ├── config.json                                     # PI API, SQL connection, statistical parameters
+│   ├── sensors.json                                    # GT-2420A AF attributes across 10 subsystems
+│   └── last_run_meta.json                              # Runtime ingestion metrics
 ├── data/
-│   ├── historical_data.pkl      # Serialized historical telemetry
-│   ├── operating_limits.db      # SQLite local database fallback
-│   ├── operating_limits.csv     # Exported limits table
-│   └── correlation_matrix.csv   # Full Many-to-Many correlation matrix
+│   ├── historical_data.parquet                         # Master historical PI telemetry (float32, Snappy)
+│   ├── trip_events_10s_combined.parquet                # 10s telemetry (-40m to +10m) for all 13 Stop/Trip events
+│   ├── trip_events_10s/                                # 13 individual 10s event Parquet files
+│   ├── operating_limits.db                             # Local SQLite DB (10 relational tables)
+│   ├── operating_limits.csv                            # Exported statistical limits
+│   └── correlation_matrix.csv                          # Full 158x158 correlation matrix
+├── models/
+│   └── gt2420a_digital_twin.pkl                        # Calibrated 158-sensor Ridge CorrelationDigitalTwin
 ├── src/
-│   ├── __init__.py
-│   ├── config_manager.py        # JSON configuration and schema manager
+│   ├── api/app.py                                      # FastAPI REST service (Advisory + Sunburst endpoints)
+│   ├── config_manager.py                               # JSON configuration & path resolver
 │   ├── module1_pi_ingestion/
-│   │   ├── __init__.py
-│   │   ├── pi_client.py         # PI Web API client (Batch, NTLM/Basic, SSL toggle, Mock)
-│   │   ├── limits_calculator.py # Statistical engine: Normal, HH, H, L, LL thresholds
-│   │   ├── sql_storage.py       # SQL table manager with deduplication logic
-│   │   └── pipeline.py          # Module 1 orchestrator
-│   ├── module2_correlation/
-│   │   ├── __init__.py
-│   │   ├── correlation_engine.py# Pearson / Spearman correlation matrix & top pairs
-│   │   └── clustering.py        # ML hierarchical clustering of sensors
-│   ├── module3_prediction/
-│   │   ├── __init__.py
-│   │   ├── base_predictor.py    # Extensible abstract base class
-│   │   ├── anomaly_detector.py  # Isolation Forest multivariate anomaly detector
-│   │   └── forecast_stub.py     # 24h parameter forward forecast stub
-│   └── utils/
-│       ├── __init__.py
-│       ├── logger.py            # Console and file logger
-│       └── mock_generator.py    # Physics-based synthetic GT-2420A telemetry generator
-├── tests/
-│   ├── test_config.py           # Configuration manager unit tests
-│   ├── test_limits_calculator.py# Statistical limit formulas unit tests
-│   ├── test_sql_storage.py      # Deduplication and schema unit tests
-│   ├── test_correlation.py      # Pearson correlation & clustering unit tests
-│   └── test_pipeline.py         # Full Module 1 pipeline integration test
-├── app.py                       # Streamlit web application
-├── main.py                      # CLI entrypoint for automation
-├── build_sensors_catalog.py     # Script that builds sensors.json from the tag table
-├── development.md               # Detailed development plan and tracking
-├── requirements.txt             # Project Python dependencies
-└── README.md                    # Master documentation
+│   │   ├── pi_client.py                                # Streaming Parquet checkpointing, throttling, VPN guard
+│   │   ├── limits_calculator.py                        # Normal, HH, H, L, LL threshold calculator
+│   │   ├── sql_storage.py                              # SQLAlchemy ORM (10 tables) + Sunburst/Hierarchy queries
+│   │   └── pipeline.py                                 # Module 1 orchestrator
+│   ├── module2_correlation/                            # Pearson/Spearman engine & hierarchical clustering
+│   ├── module3_prediction/                             # CorrelationDigitalTwin, SCI attribution & fault trees
+│   └── utils/                                          # Logger & synthetic mock telemetry generator
+├── pull_trip_events_10s.py                             # Pulls 10s PI telemetry for all 13 stop/trip events
+├── generate_trip_focused_workbook.py                   # Builds 21-tab Trip-Focused Monitoring & Sweet Spot Excel
+├── generate_correlations_and_formulas_excel.py         # Builds full 158-sensor Correlations & Formulas Excel
+├── generate_event_visualizations.py                    # Generates PNG trend figures & Chart.js dashboard
+├── seed_precursor_mapping_db.py                        # Seeds PTTEP->BORF->GTG->GT-2420A & 158 sensors into DB
+├── GT2420A_Trip_Focused_Monitoring.xlsx                # 21-tab Trip-Focused Monitoring, Overlays & Sweet Spot Workbook
+├── GT2420A_Correlations_and_Prediction_Formulas.xlsx   # Full 158-sensor Correlations & Ridge Formulas Workbook
+├── DATABASE_ERD.md                                     # Mermaid ERD & SQL queries for data/operating_limits.db
+├── ALL_158_SENSORS_PRECURSOR_FAMILIES.md               # Full 158-sensor Precursor Family (A-E) catalog
+├── HOW_TO_READ_TRIP_FOCUSED_WORKBOOK.md                # Plain-English guide for management & non-engineers
+├── trip_events_log.md                                  # Forensic log of all 13 historical Stop/Trip events
+├── focusplan.md                                        # Step-by-step Trip-Focused Monitoring execution plan
+├── MODULE3_PREDICTIVE_DIGITAL_TWIN.md                  # Module 3 Digital Twin technical manual
+├── app.py                                              # Streamlit web application
+└── main.py                                             # Headless CLI runner
 ```
 
 ---
 
 ## ⚙️ Module Details
 
-### Module 1: PI Ingestion & Operating Limits Engine
-- **PI Web API Ingestion:**
-  - Queries `https://kul-pivision.pttep.com/piwebapi/` targeting database `\\KUL-PIAF\GEG RPM\`.
-  - Supports Basic Authentication and NTLM Authentication.
-  - Supports configurable SSL verification (`verify_ssl: false` for internal certificates).
-  - Uses PI Web API batching (`POST /batch`) to retrieve interpolated streams efficiently.
-  - Features a **Safe Simulation Engine** (`mock_mode: true`) enabling full offline development without touching corporate network servers.
-- **Operating Limits Statistical Engine:**
-  - Computes the 5 canonical thresholds for each sensor:
-    1. **Normal**: Median (default) or Mean.
-    2. **HH (High-High)**: 99th percentile (or Mean + 3·$\sigma$).
-    3. **H (High)**: 95th percentile (or Mean + 2·$\sigma$).
-    4. **L (Low)**: 5th percentile (or Mean - 2·$\sigma$).
-    5. **LL (Low-Low)**: 1st percentile (or Mean - 3·$\sigma$).
-- **SQL Persistence & Deduplication:**
-  - Table schema: `(id, Full PI AF Path, Value, Type, updated_at)`.
-  - Before inserting a limit record matching `(af_path, type)`:
-    - If the record already exists in the table and the value has **not changed**, it **skips the insert**.
-    - If the record does not exist or the threshold value has changed, it **inserts a new record**.
+### Module 1: PI Ingestion, Streaming Parquet & SQL Storage
+- **Memory-Safe Streaming Checkpointing:** Pulls live PI Web API batches (`POST /batch`) with configurable throttling for concurrent PI Vision users, downcasts chunks to `float32`, merges on disk into Apache Parquet (`data/historical_data.parquet`), and tracks completed slices in `data/completed_slices.json` for gap-aware resume.
+- **Operating Limits Engine:** Computes **Normal, HH, H, L, LL** thresholds with change-detection deduplication (`|old - new| <= 1e-4` skips insert).
+- **10-Second Event Extraction ([`pull_trip_events_10s.py`](file:///C:/Users/Fuad/Documents/dev/PTTEP%20AI/pull_trip_events_10s.py)):** Extracts `10s` interpolated telemetry (`-40 min` to `+10 min`) across all 158 sensors for all 13 historical Stop/Trip events into [`data/trip_events_10s_combined.parquet`](file:///C:/Users/Fuad/Documents/dev/PTTEP%20AI/data/trip_events_10s_combined.parquet).
 
-### Module 2: Multi-Sensor Many-to-Many Correlation Engine
-- Computes pairwise Pearson and Spearman correlation matrices across all 162 sensor attributes.
-- Filters and ranks top-correlated sensor pairs (e.g. positive coupling, negative coupling, or cross-subsystem interactions like Lube Oil vs Bearing Vibrations).
-- Uses **Agglomerative Hierarchical Clustering** on the correlation distance matrix $d = 1 - |\rho|$ to group co-dependent sensors into operational clusters.
-- Interactive Plotly heatmap and pairwise scatter plots with OLS regression trends.
+### Module 2: Multi-Sensor Correlation & Precursor Families
+- Computes **Pearson ($r$)**, **Spearman ($\rho$)**, and **10-second Lead/Lag cross-correlation ($\Delta\tau$)** matrices.
+- Classifies all **158 GT-2420A sensors** into **5 Precursor Families (`A–E`)**, **17 Functional Sub-Clusters**, **6 Overlay Groups**, and **3 Watchdog Tiers** (Tier 1: Top 26 Watchdogs, Tier 2: 118 Correlated Cluster Partners, Tier 3: 14 Auxiliary Intake/Enclosure tags). See [`ALL_158_SENSORS_PRECURSOR_FAMILIES.md`](file:///C:/Users/Fuad/Documents/dev/PTTEP%20AI/ALL_158_SENSORS_PRECURSOR_FAMILIES.md).
 
-### Module 3: CorrelationDigitalTwin Predictive Anomaly & Early Warning Engine
-- **Many-to-Many Virtual Sensing:** Trains 158 individual Ridge-regularized estimators $\hat{x}_i = f(\text{Peers}_i)$ using top-correlated physical peers ($|r| \ge 0.65$) discovered in Module 2.
-- **Multivariate Residual Quantification:** Computes standardized residuals ($z_i = \frac{e_i - \mu_{e,i}}{\sigma_{e,i}}$) and composite Squared Prediction Error ($\text{SPE} = \sum z_i^2$) against an empirical 99th-percentile dynamic threshold.
-- **Root Cause Attribution:** Calculates the **Sensor Contribution Index (SCI %)** to isolate the Primary Culprit Sensor and corroborate witness peer sensors.
-- **Automated Diagnostic Fault Trees:** Diagnoses impending combustion nozzle coking (`TTXS_ALM`), bearing babbitt degradation (`BT_HH`), shaft vibration unbalance (`VIB_HH`), and anti-surge actuator faults with **12 to 72 hours of advance lead time**.
-- **Full Documentation:** See [MODULE3_PREDICTIVE_DIGITAL_TWIN.md](file:///C:/Users/Fuad/Documents/dev/PTTEP%20AI/MODULE3_PREDICTIVE_DIGITAL_TWIN.md) for the complete architecture, training, and operational manual.
+### Module 3: CorrelationDigitalTwin, 10s Trip Forensics & Sweet Spot Guide
+- **Closed-Form Digital Twin Equations:** Every sensor $i$ has a calibrated Ridge Regression baseline $\hat{Y}_i(t) = \beta_{i,0} + \sum_{m=1}^{5} \beta_{i,m} X_{i,m}(t)$, residual $r_i(t) = Y_i(t) - \hat{Y}_i(t)$, and standardized Z-score $Z_i(t) = (r_i(t) - \mu_{r,i}) / \sigma_{r,i}$.
+- **Trip-Focused Monitoring Workbook ([`GT2420A_Trip_Focused_Monitoring.xlsx`](file:///C:/Users/Fuad/Documents/dev/PTTEP%20AI/GT2420A_Trip_Focused_Monitoring.xlsx)):**
+  - **Tab 1 (`1_Trip_Events_Summary_10s`):** All 13 Stop/Trip events with exact `t-0` marker sensor name, detection rule, and `t-10s → t-0` value transition.
+  - **Tab 2 (`2_Trip_Contributor_Sensors`):** Focused catalog of the **26 Watchdog Sensors**, events triggered, average lead time, peak pre-trip `|Z|`, and copy-paste formulas.
+  - **Tab 3 (`3_Precursor_Correlations`):** Pearson $r$, Spearman $\rho$, and 10s Lead/Lag among the 26 sensors.
+  - **Tab 4 (`4_Live_Trip_Monitor_Calculator`):** Live Excel formula calculators for 4 historical trip scenarios.
+  - **Tab 5 (`5_10s_HardTrip_Timeline`):** 10-second replay of Hard Emergency Trip #1 (`2026-01-05 01:23:20 UTC`).
+  - **Tab 6 (`6_Sweet_Spot_Operating_Guide`):** Turbine-level **Golden Operating Regimes** and dynamic sensor **Sweet Spot Bands ($\hat{Y} \pm 2\sigma_r$)** vs. static Manufacturer limits.
+  - **Tab 7 (`7_Contributor_Signal_Overlays`):** Maps all 26 Tab 2 sensors into **6 Overlay Groups + 4 `t-0` Markers** with engineering remarks and embeds native Excel Line Charts overlaying matching events (`-2400s` to `0s`).
+  - **Tab 8 (`8_All_158_Precursor_Families`):** Complete 158-sensor Precursor Family catalog with formulas.
+  - **Tabs 9–21 (`Ev01_10s_20251007` .. `Ev13_10s_20260902`):** Complete 10-second telemetry for 40 minutes prior to `t-0` for every one of the 13 events.
+
+### REST API Service (FastAPI & Sunburst Module)
+Launch the REST API via:
+```powershell
+uvicorn src.api.app:app --host 0.0.0.0 --port 8000 --reload
+```
+Key Endpoints:
+- **`GET /health`** & **`GET /api/v1/health`**: Model readiness, threshold, and server UTC time.
+- **`GET /api/v1/sensors`**: Modeled sensors, subsystems, and peer clusters.
+- **`GET /api/v1/advisory/latest`**: Live or historical (`?timestamp=...`) Digital Twin early-warning advisory payload.
+- **`POST /api/v1/diagnose`** & **`POST /api/v1/sync`**: On-demand scoring and live PI sync.
+- **`GET /module/{module_name}/{field}/{equipment_name}`** *(alias `/api/v1/module/...`)*:
+  - Example: **`GET /module/sunburst/borf/GT-2420A`**
+  - Queries the relational DB (`PTTEP → BORF → GTG → GT-2420A`) and returns a 4-level nested JSON structure (`Precursor Family → Functional Sub-Cluster → Subsystem → Sensor Name: anomaly_count`) for frontend Sunburst charts (currently returning placeholder random counts `1–2` per sensor until live anomaly counting is attached).
 
 ---
 
-## 🚀 Installation & Setup
+## 🗄️ Database Schema & ERD
 
-### Prerequisites
-- Python 3.10+ (tested on Python 3.14 on Windows)
-- Microsoft ODBC Driver for SQL Server (or default Windows SQL Server driver)
+The local SQLite database ([`data/operating_limits.db`](file:///C:/Users/Fuad/Documents/dev/PTTEP%20AI/data/operating_limits.db), MS SQL Server compatible) stores **10 relational tables**:
+- **Asset Ownership Hierarchy:** `operators` (`PTTEP`) → `fields` (`BORF`) → `equipment_types` (`GTG`) → `equipment` (`GT-2420A`) → `subsystems` (10 subsystems) → `sensors` (158 sensors).
+- **Precursor Family Classification:** `precursor_families` (`A–E`) → `functional_sub_clusters` (17 sub-clusters) → `sensors` (158 sensors).
+- **Operational Data:** `operating_limits` and `predictive_advisories`.
 
-### 1. Clone or Open Workspace
+To re-seed or update the mapping from Tab 8 of the workbook:
 ```powershell
-cd "C:\Users\Fuad\Documents\dev\PTTEP AI"
+python seed_precursor_mapping_db.py
 ```
+See **[`DATABASE_ERD.md`](file:///C:/Users/Fuad/Documents/dev/PTTEP%20AI/DATABASE_ERD.md)** for the full Mermaid Entity-Relationship Diagram and ready-to-run SQL queries.
 
-### 2. Install Dependencies
+---
+
+## 🚀 Installation & How to Run
+
 ```powershell
+# 1. Install dependencies
 pip install -r requirements.txt
-```
 
-### 3. Verify Database Drivers (Optional for MS SQL Server)
-Check that an ODBC driver is installed:
-```powershell
-python -c "import pyodbc; print(pyodbc.drivers())"
-# Output should list: 'SQL Server' or 'ODBC Driver 17 for SQL Server'
-```
-*Note: If the corporate MS SQL Server is unreachable, the system automatically falls back to the embedded SQLite database (`data/operating_limits.db`) so operations never halt.*
-
----
-
-## 🖥️ How to Run
-
-### Interactive Web Application (Streamlit)
-To launch the user-friendly web interface:
-```powershell
+# 2. Launch Streamlit Web UI (http://localhost:8501)
 streamlit run app.py
-```
-Open your browser at `http://localhost:8501`.
 
-#### Available Pages in Web UI:
-1. **📊 Dashboard:**
-   - Real-time KPI cards: Last pull timestamp, elapsed processing time, total tags processed, and count of active limits.
-   - Filterable operating limits table (**Normal, HH, H, L, LL**) with CSV export.
-   - Interactive sensor time-series chart with overlaid horizontal limit lines.
-2. **⚡ Module 1: Ingestion & Limits:**
-   - Triggers for **1-Day Test Run** and **12-Month Full Run**.
-   - Safe simulation toggle vs Live PI Web API toggle.
-   - Live execution metrics and SQL audit table viewer.
-3. **🔬 Module 2: Correlation Engine:**
-   - Full Many-to-Many Plotly correlation heatmap.
-   - Top correlated sensor pairs table with cross-subsystem filtering.
-   - Scatter plot comparison with trendline.
-   - ML sensor clusters.
-4. **🔮 Module 3: Prediction Engine:**
-   - Multivariate Isolation Forest anomaly detector.
-   - 24-hour forward forecast projection with uncertainty bands.
-5. **⚙️ Settings:**
-   - Visual editor for PI Web API credentials, database settings, statistical thresholds, and sensor catalog. Changes save directly to `config/config.json`.
+# 3. Launch FastAPI REST Server (http://localhost:8000/docs)
+uvicorn src.api.app:app --host 0.0.0.0 --port 8000
 
----
-
-### Command-Line Interface (CLI)
-You can also run all modules headlessly:
-
-#### 1. Check System Status & Last Run Metrics:
-```powershell
+# 4. Run CLI Modules
 python main.py status
-```
-
-#### 2. Execute Module 1 (PI Ingestion, Limits, SQL Sync):
-```powershell
-# Run 1-Day Test in Simulation mode (safe default):
-python main.py run-module1 --mode test --mock
-
-# Run 1-Day Test against Live PI Server:
-python main.py run-module1 --mode test --live
-
-# Run 12-Month Full Ingestion:
-python main.py run-module1 --mode full --live
-```
-
-#### 3. Execute Module 2 (Correlation Analysis):
-```powershell
-# Compute Pearson correlations and view top 15 coupled pairs:
-python main.py run-module2 --method pearson --top-n 15
-
-# View top cross-subsystem correlations:
-python main.py run-module2 --method pearson --filter cross_subsystem --top-n 20
-```
-
-#### 4. Execute Module 3 (CorrelationDigitalTwin Anomaly & Early Warning Engine):
-```powershell
-# Calibrate and score latest operating window:
-python main.py run-module3
-
-# Fast inference with pre-saved model:
+python main.py run-module1 --start "2024-10-14 00:00" --end "2026-10-19 00:00" --interval 1m --live
+python main.py run-module2 --method pearson --top-n 20
 python main.py run-module3 --load-model models/gt2420a_digital_twin.pkl
-
-# Simulate combustion nozzle coking fault (early warning advisory card):
-python main.py run-module3 --inject-fault combustion
-
-# Simulate bearing babbitt heating fault:
-python main.py run-module3 --inject-fault bearing
-
-# Output structured JSON for SCADA or Web API integration:
-python main.py run-module3 --inject-fault combustion --json
-```
-
-#### 5. Query Operating Limits from Database:
-```powershell
-# View first 20 limits:
-python main.py show-limits --limit 20
-
-# Filter by sensor keyword (e.g., Lube Oil):
-python main.py show-limits --filter "Lube Oil"
 ```
 
 ---
 
-## 🛡️ Live Ingestion Transition Guide
+## 💡 Scenario (Q&A Knowledge Base)
 
-> [!IMPORTANT]
-> By default, the framework is configured with `mock_mode: true` to prevent unintended network requests during development. Follow these steps when transitioning to live PI Web API calls.
+Summary of key operational, analytical, and architectural questions resolved during project development:
 
-### Step 1: Framework Verification (Completed)
-Run tests and the local simulated pipeline:
-```powershell
-python -m pytest tests/ -v
-python main.py run-module1 --mode test --mock
-```
-Verify that all 162 sensors process and that 810 limits are inserted into the database.
+### 1. Operations & PI Data Ingestion Scenarios
+- **Q: Stopping a Windows Task Scheduler ingestion job doesn't stop the ingestion log, and I cannot run `Stop-Process -Name python -Force` because other Python projects run on the same server. How do I stop only this script?**
+  - **A:** Stopping a Task Scheduler `.bat` wrapper only terminates `cmd.exe`, leaving its child `python.exe` running. Terminate selectively by filtering on command-line arguments via PowerShell (`Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -like '*main.py*' } | Invoke-CimMethod -MethodName Terminate`).
+- **Q: Why did a 2025–2026 ingestion start at 85%+, will there be timeline gaps, and how do I re-download 2024–2026 at 1-minute resolution?**
+  - **A:** The gap-aware checkpoint ledger (`data/completed_slices.json`) skips hourly slices already present in `data/historical_data.parquet`, ensuring zero gaps between runs. To switch cleanly from `5m` to `1m` resolution across 2024–2026, delete `data/historical_data.parquet` and `data/completed_slices.json` before launching with `--interval 1m`.
+- **Q: Long 1-minute ingestion crashed with `MemoryError: Unable to allocate 412 MiB` during checkpointing. How was it resolved?**
+  - **A:** Refactored `PIWebApiClient.pull_data()` in [`src/module1_pi_ingestion/pi_client.py`](file:///C:/Users/Fuad/Documents/dev/PTTEP%20AI/src/module1_pi_ingestion/pi_client.py) to keep only the active 10-hour slice buffer in RAM, downcast values to `float32`, merge directly on disk with Apache Parquet, and run `gc.collect()`.
 
-### Step 2: 1-Day Live PI Web API Test
-1. Connect your machine to the PTTEP corporate network or VPN.
-2. In the web application **Settings** page (or directly in `config/config.json`):
-   - Set `"mock_mode": false`.
-   - Ensure credentials match:
-     - URL: `https://kul-pivision.pttep.com/piwebapi/`
-     - Database: `\\KUL-PIAF\GEG RPM\`
-     - User: `zaqeelahr`
-     - Password: `Welcome@1234567`
-3. Execute the 1-Day Test run:
-   ```powershell
-   python main.py run-module1 --mode test --live
-   ```
-   Or click **"1-Day Test Run"** in the Streamlit UI.
-4. Verify on the Dashboard that:
-   - Status reports `Success`.
-   - `Tags Requested / Successful` displays `162 / 162`.
-   - Telemetry pickle is populated.
+### 2. Correlation Formulas & Digital Twin Interpretation Scenarios
+- **Q: Can the Digital Twin predictions be expressed as mathematical formulas in Excel, and where does the denominator (e.g., `1.795795`) in the Z-Score formula come from?**
+  - **A:** Yes—each sensor has an explicit Ridge Regression baseline $\hat{Y}_i = \beta_0 + \sum \beta_m X_m$ and Z-Score $Z_i = (Y_i - \hat{Y}_i - \mu_r) / \sigma_r$. The denominator is the sensor's **Residual Standard Deviation ($\sigma_r$)** measured on healthy historical training data. Dividing by $\sigma_r$ puts sensors of different units (`°C`, `bar`, `µm`) on the same universal $\pm 3\sigma / \pm 4\sigma$ alarm scale.
+- **Q: Does $\sigma_r$ stay fixed until the next model training?**
+  - **A:** Yes, $\beta_0$, $\beta_m$, $\mu_r$, and $\sigma_r$ stay frozen inside `models/gt2420a_digital_twin.pkl` until intentional re-training (e.g., after an overhaul). Keeping $\sigma_r$ fixed prevents developing faults from inflating $\sigma_r$ and masking anomalies.
+- **Q: How do I read the Color-Coded Correlation Heatmap (`-1`, `0`, `+1`)?**
+  - **A:** `+1.00` (Deep Blue) = sensors move up/down together in lockstep; `0.00` (White) = independent; `-1.00` (Deep Red) = sensors move in exact opposite directions. Both strong positive and strong negative partners make excellent Digital Twin predictors.
 
-### Step 3: 12-Month Full Historical Pull
-Once the 1-day live test succeeds:
-1. In the Streamlit UI, select **"12-Month Full Ingestion"** (or run `python main.py run-module1 --mode full --live`).
-2. The framework will ingest 12 months of interpolated telemetry (`sample_interval: "1h"` gives 8,760 samples per sensor).
-3. The engine computes accurate 12-month statistical distributions and updates the SQL database.
+### 3. Trip-Event Forensics, Overlays & Operating "Sweet Spot" Scenarios
+- **Q: The 158-sensor workbook is too broad—how do we narrow monitoring down to actual Trip events and prove the contributor signals are valid?**
+  - **A:** We scanned PI history using 4 physical signatures (`HP/LP Speed → 0 RPM`, instantaneous `SRV` solenoid cut to `-2.8%` & `IGV → 29.9°` vs. 3-minute fired shutdown via `IGV = 34.0°`, pre-stop load profile, and subsystem anomalies) to find **13 Stop/Trip events** (**2 Hard Emergency Trips** on `2026-01-05` + **11 Fired Shutdowns**), pulled **`10s` PI data (`-40m` to `+10m`)** for all 13 events, and narrowed monitoring to **26 Watchdog Sensors** in [`GT2420A_Trip_Focused_Monitoring.xlsx`](file:///C:/Users/Fuad/Documents/dev/PTTEP%20AI/GT2420A_Trip_Focused_Monitoring.xlsx).
+- **Q: How do non-engineering readers interpret Tab 2 Columns E & G and Tab 7's Multi-Event Overlay Charts?**
+  - **A:** Documented in [`HOW_TO_READ_TRIP_FOCUSED_WORKBOOK.md`](file:///C:/Users/Fuad/Documents/dev/PTTEP%20AI/HOW_TO_READ_TRIP_FOCUSED_WORKBOOK.md):
+    - **Tab 2:** Column E counts **how often** (and which `#1..#13` Tab 1 events) a sensor warned before the stop; Column F shows **how early** (minutes); Column G shows **how strong** (`Max |Z|`) the signal was compared to the `3.0–4.0` alarm threshold.
+    - **Tab 7:** Aligns multiple independent events that share the same contributor sensor on a `-2400s` to `0s` countdown clock to prove signal repeatability (`5/5` or `6/6` events). All 26 Tab 2 sensors are grouped into **6 Overlay Groups + 4 `t-0` Markers** with explicit grouping remarks. To hide the `Multi-Event Overlay Mean |Z|` line without deleting it, click the chart's **Funnel (`Chart Filters`)** icon and uncheck it (or hide the column).
+- **Q: Can the formula help operators find the optimum "Sweet Spot" to run the turbine instead of only avoiding Manufacturer limits?**
+  - **A:** Yes—**Tab 6 (`6_Sweet_Spot_Operating_Guide`)** uses $\hat{Y}_i$ as the dynamic optimum target for the current speed/load and $\hat{Y}_i \pm 2\sigma_r$ as the tight **Green Sweet-Spot Band**, alongside machine-level **Golden Operating Regimes** (`HP/LP Speed`, `IGV`, `SRV/FCV`, `TTXS < 18°C`, `Seal Filter DP < 1.2 bar`) and a live Excel calculator.
 
----
-
-## ⚙️ Configuration Management (`config.json`)
-
-All runtime settings are managed via `config/config.json`:
-
-```json
-{
-    "app_name": "PTTEP Gas Turbine (GT-2420A) PI Analytics",
-    "version": "1.0.0",
-    "pi_web_api": {
-        "url": "https://kul-pivision.pttep.com/piwebapi/",
-        "af_db": "\\\\KUL-PIAF\\GEG RPM\\\\",
-        "username": "zaqeelahr",
-        "password": "Welcome@1234567",
-        "auth_type": "basic",
-        "verify_ssl": false,
-        "timeout_seconds": 30,
-        "mock_mode": true,
-        "query_mode": "interpolated",
-        "sample_interval": "1h",
-        "batch_size": 25,
-        "test_duration_days": 1,
-        "full_duration_months": 12
-    },
-    "database": {
-        "engine": "mssql",
-        "host": "localhost",
-        "port": 1433,
-        "database": "OperationLimits",
-        "user": "pi-ai",
-        "password": "Ptt3p@2026",
-        "driver": "SQL Server",
-        "table_name": "operating_limits",
-        "use_sqlite_fallback": true,
-        "sqlite_path": "data/operating_limits.db"
-    },
-    "operating_limits": {
-        "method": "percentile",
-        "normal_stat": "median",
-        "sigma_multipliers": {
-            "hh": 3.0,
-            "h": 2.0,
-            "l": 2.0,
-            "ll": 3.0
-        },
-        "percentiles": {
-            "ll": 1.0,
-            "l": 5.0,
-            "h": 95.0,
-            "hh": 99.0
-        }
-    },
-    "correlation": {
-        "method": "pearson",
-        "min_periods": 30,
-        "top_n_pairs": 20
-    },
-    "storage": {
-        "pickle_file": "data/historical_data.pkl",
-        "correlation_file": "data/correlation_matrix.csv",
-        "limits_csv_file": "data/operating_limits.csv"
-    }
-}
-```
-
----
-
-## 🗄️ Database Schema & Deduplication Logic
-
-### Table Definition (`operating_limits`)
-```sql
-CREATE TABLE operating_limits (
-    id INT IDENTITY(1,1) PRIMARY KEY,       -- Auto increment ID
-    af_path NVARCHAR(500) NOT NULL,          -- Full AF path (e.g. MALAYSIA\BORF\GTG\GT-2420A\Lube Oil System\Lube Oil Tank Level)
-    value FLOAT NOT NULL,                    -- Operating limit value
-    type NVARCHAR(50) NOT NULL,              -- 'Normal', 'HH', 'H', 'L', 'LL'
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX idx_path_type ON operating_limits(af_path, type);
-```
-
-### Deduplication Algorithm
-Before inserting:
-1. Query the latest value in `operating_limits` matching `(af_path, type)`.
-2. Compare existing value with newly calculated value:
-   - If $| \text{existing\_val} - \text{new\_val} | \le 10^{-4}$ (value unchanged): **SKIP INSERT**.
-   - If record does not exist or value has changed: **INSERT NEW RECORD**.
+### 4. Full 158-Sensor Mapping, Database & REST API Scenarios
+- **Q: How are all 158 sensors stored in the local database with PTTEP/BORF/GTG/GT-2420A hierarchy and exposed to the frontend Sunburst chart?**
+  - **A:** All 158 sensors are classified into 5 Precursor Families (`A–E`) and 17 Sub-Clusters (Tab 8 & [`ALL_158_SENSORS_PRECURSOR_FAMILIES.md`](file:///C:/Users/Fuad/Documents/dev/PTTEP%20AI/ALL_158_SENSORS_PRECURSOR_FAMILIES.md)), stored in a normalized 10-table schema in [`data/operating_limits.db`](file:///C:/Users/Fuad/Documents/dev/PTTEP%20AI/data/operating_limits.db) (documented in [`DATABASE_ERD.md`](file:///C:/Users/Fuad/Documents/dev/PTTEP%20AI/DATABASE_ERD.md)), and served via **`GET /module/sunburst/{field}/{equipment_name}`** (e.g., `/module/sunburst/borf/GT-2420A`) returning the 4-level nested JSON payload ready for frontend Sunburst rendering.
 
 ---
 
 ## 🧪 Verification & Automated Tests
 
-Run the comprehensive pytest suite:
 ```powershell
 python -m pytest tests/ -v
 ```
-Test coverage includes:
-- `test_config.py`: Configuration loading, validation, saving, and metadata handling.
-- `test_limits_calculator.py`: Monotonicity and accuracy of Percentile and 3-Sigma limits.
-- `test_sql_storage.py`: Table schema creation, insertion, and skip-on-unchanged deduplication.
-- `test_correlation.py`: Multi-sensor correlation matrix, ranking, and hierarchical clustering.
-- `test_pipeline.py`: End-to-end integration test of the Module 1 ingestion and limit calculation pipeline.
 
 ---
 
 ## ❓ Troubleshooting & FAQ
 
-1. **SSL Certificate Verification Error:**
-   - Internal PI servers frequently use enterprise root certificates. In `config/config.json`, verify `"verify_ssl": false`. The client automatically suppresses unverified HTTPS warnings.
-2. **MS SQL Server Connection Failure:**
-   - If testing outside the corporate network, the application will display a warning and seamlessly engage the SQLite fallback database at `data/operating_limits.db`. When connected to the corporate SQL Server, ensure the port (1433) is open.
-3. **Authentication Type:**
-   - If Basic Authentication is disabled on PI Web API, switch `"auth_type": "ntlm"` in `config/config.json` or on the Settings page.
-4. **Missing or Corrupted Pickle:**
-   - If the dashboard indicates missing telemetry data, run `python main.py run-module1 --mode test` to regenerate `data/historical_data.pkl`.
+1. **SSL Certificate Verification Error:** Set `"verify_ssl": false` in `config/config.json` for internal PTTEP root certificates.
+2. **MS SQL Server Connection Failure:** When running outside the corporate network, the framework automatically falls back to [`data/operating_limits.db`](file:///C:/Users/Fuad/Documents/dev/PTTEP%20AI/data/operating_limits.db).
+3. **Authentication Type:** Switch `"auth_type": "ntlm"` in `config/config.json` if Basic Auth is disabled on PI Web API.
+4. **Excel File Locked (`PermissionError`):** Close open Excel workbooks before re-running generator scripts; `generate_trip_focused_workbook.py` also writes a backup copy to `GT2420A_Trip_Focused_Monitoring_v2_SweetSpot.xlsx` and `reports/`.

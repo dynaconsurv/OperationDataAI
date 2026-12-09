@@ -427,6 +427,50 @@ def simulate_fault(request: FaultSimulationRequest) -> Dict[str, Any]:
     return get_latest_advisory(lookback=24, simulate_fault=request.fault_type)
 
 
+@app.get("/module/{module_name}/{field}/{equipment_name}", tags=["Visualization"])
+@app.get("/api/v1/module/{module_name}/{field}/{equipment_name}", tags=["Visualization"])
+def get_module_visualization_data(
+    module_name: str,
+    field: str,
+    equipment_name: str,
+) -> Dict[str, Any]:
+    """Serve structured module data for frontend visualizations (e.g., Sunburst chart).
+
+    Example: GET /module/sunburst/borf/GT-2420A
+
+    Returns a 4-level nested dictionary:
+      Precursor Family -> Functional Sub-Cluster -> Subsystem -> Sensor Name: anomaly_count
+    (Currently returns placeholder random counts 1-2 per sensor until live count query is attached.)
+    """
+    global config_manager
+    if config_manager is None:
+        config_manager = ConfigManager()
+
+    mod = module_name.strip().lower()
+    if mod != "sunburst":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported module '{module_name}'. Currently supported modules: ['sunburst'].",
+        )
+
+    from src.module1_pi_ingestion.sql_storage import SQLStorageManager
+
+    sql_mgr = SQLStorageManager(config_manager.load_config())
+    sunburst_data = sql_mgr.get_sunburst_hierarchy(
+        field_code=field,
+        equipment_name=equipment_name,
+        random_anomaly_range=(1, 2),
+    )
+
+    if sunburst_data is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No sensor precursor mapping found for field='{field}' and equipment='{equipment_name}'.",
+        )
+
+    return sunburst_data
+
+
 @app.get("/api/v1/card-html", response_class=HTMLResponse, tags=["Visualization"])
 def render_advisory_html_card(
     simulate: Optional[str] = Query(None, pattern="^(none|combustion|bearing)$")

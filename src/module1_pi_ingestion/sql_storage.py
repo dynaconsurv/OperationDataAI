@@ -7,12 +7,13 @@ Otherwise, insert new record. Supports MS SQL Server and SQLite fallback.
 from __future__ import annotations
 
 import datetime as dt
+import random
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 import pandas as pd
 import sqlalchemy as sa
-from sqlalchemy import Column, DateTime, Float, Index, Integer, String, Table, create_engine, select
-from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Index, Integer, String, Table, Text, UniqueConstraint, create_engine, func, select
+from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 
 from src.utils.logger import get_logger
 
@@ -63,6 +64,159 @@ class PredictiveAdvisoryRecord(Base):
 
     __table_args__ = (
         Index("idx_asset_ts", "asset_id", "timestamp"),
+    )
+
+
+class OperatorRecord(Base):
+    """Asset hierarchy level 1: Operating company (e.g., PTTEP)."""
+
+    __tablename__ = "operators"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    code = Column(String(50), nullable=False, unique=True, index=True)
+    name = Column(String(200), nullable=False)
+    country = Column(String(100), nullable=True)
+    created_at = Column(DateTime, default=lambda: dt.datetime.now(dt.timezone.utc))
+
+    fields = relationship("FieldRecord", back_populates="operator", cascade="all, delete-orphan")
+
+
+class FieldRecord(Base):
+    """Asset hierarchy level 2: Field / Plant / Asset site (e.g., BORF)."""
+
+    __tablename__ = "fields"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    operator_id = Column(Integer, ForeignKey("operators.id"), nullable=False, index=True)
+    code = Column(String(50), nullable=False, index=True)
+    name = Column(String(200), nullable=False)
+    created_at = Column(DateTime, default=lambda: dt.datetime.now(dt.timezone.utc))
+
+    operator = relationship("OperatorRecord", back_populates="fields")
+    equipment_list = relationship("EquipmentRecord", back_populates="field", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        UniqueConstraint("operator_id", "code", name="uq_operator_field_code"),
+    )
+
+
+class EquipmentTypeRecord(Base):
+    """Equipment classification / type (e.g., GTG = Gas Turbine Generator)."""
+
+    __tablename__ = "equipment_types"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    code = Column(String(50), nullable=False, unique=True, index=True)
+    name = Column(String(200), nullable=False)
+    description = Column(Text, nullable=True)
+
+    equipment_list = relationship("EquipmentRecord", back_populates="equipment_type")
+
+
+class EquipmentRecord(Base):
+    """Asset hierarchy level 3: Specific physical equipment (e.g., GT-2420A)."""
+
+    __tablename__ = "equipment"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    field_id = Column(Integer, ForeignKey("fields.id"), nullable=False, index=True)
+    equipment_type_id = Column(Integer, ForeignKey("equipment_types.id"), nullable=False, index=True)
+    name = Column(String(100), nullable=False, index=True)
+    af_root_path = Column(String(300), nullable=True)
+    description = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=lambda: dt.datetime.now(dt.timezone.utc))
+
+    field = relationship("FieldRecord", back_populates="equipment_list")
+    equipment_type = relationship("EquipmentTypeRecord", back_populates="equipment_list")
+    subsystems = relationship("SubsystemRecord", back_populates="equipment", cascade="all, delete-orphan")
+    sensors = relationship("SensorCatalogRecord", back_populates="equipment", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        UniqueConstraint("field_id", "name", name="uq_field_equipment_name"),
+    )
+
+
+class SubsystemRecord(Base):
+    """Asset hierarchy level 4: Equipment PI AF subsystem (e.g., Gas Turbine Engine)."""
+
+    __tablename__ = "subsystems"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    equipment_id = Column(Integer, ForeignKey("equipment.id"), nullable=False, index=True)
+    name = Column(String(150), nullable=False)
+    created_at = Column(DateTime, default=lambda: dt.datetime.now(dt.timezone.utc))
+
+    equipment = relationship("EquipmentRecord", back_populates="subsystems")
+    sensors = relationship("SensorCatalogRecord", back_populates="subsystem")
+
+    __table_args__ = (
+        UniqueConstraint("equipment_id", "name", name="uq_equipment_subsystem_name"),
+    )
+
+
+class PrecursorFamilyRecord(Base):
+    """Precursor Family classification (Families A through E)."""
+
+    __tablename__ = "precursor_families"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    code = Column(String(20), nullable=False, unique=True, index=True)
+    name = Column(String(200), nullable=False, unique=True)
+    description = Column(Text, nullable=True)
+
+    sub_clusters = relationship("FunctionalSubClusterRecord", back_populates="family", cascade="all, delete-orphan")
+
+
+class FunctionalSubClusterRecord(Base):
+    """Functional Sub-Cluster under a Precursor Family (e.g., A1. Rotor Speed & Geometry Control)."""
+
+    __tablename__ = "functional_sub_clusters"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    family_id = Column(Integer, ForeignKey("precursor_families.id"), nullable=False, index=True)
+    code = Column(String(40), nullable=False)
+    name = Column(String(200), nullable=False)
+    overlay_group = Column(String(150), nullable=True)
+    grouping_remark = Column(Text, nullable=True)
+
+    family = relationship("PrecursorFamilyRecord", back_populates="sub_clusters")
+    sensors = relationship("SensorCatalogRecord", back_populates="sub_cluster")
+
+    __table_args__ = (
+        UniqueConstraint("family_id", "name", name="uq_family_subcluster_name"),
+    )
+
+
+class SensorCatalogRecord(Base):
+    """Master mapping of all equipment sensors to their subsystem and Precursor Family sub-cluster."""
+
+    __tablename__ = "sensors"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    equipment_id = Column(Integer, ForeignKey("equipment.id"), nullable=False, index=True)
+    subsystem_id = Column(Integer, ForeignKey("subsystems.id"), nullable=False, index=True)
+    sub_cluster_id = Column(Integer, ForeignKey("functional_sub_clusters.id"), nullable=False, index=True)
+    catalog_no = Column(Integer, nullable=True)
+    sensor_name = Column(String(255), nullable=False, index=True)
+    af_path = Column(String(500), nullable=False, unique=True, index=True)
+    watchdog_tier = Column(String(100), nullable=False)
+    is_top26_watchdog = Column(Boolean, nullable=False, default=False)
+    events_triggered_count = Column(Integer, nullable=False, default=0)
+    events_triggered_list = Column(String(255), nullable=True)
+    avg_lead_time_min = Column(Float, nullable=False, default=0.0)
+    max_pre_trip_z = Column(Float, nullable=False, default=0.0)
+    intercept_b0 = Column(Float, nullable=True)
+    residual_std = Column(Float, nullable=True)
+    expected_formula = Column(Text, nullable=True)
+    zscore_formula = Column(Text, nullable=True)
+    updated_at = Column(DateTime, default=lambda: dt.datetime.now(dt.timezone.utc))
+
+    equipment = relationship("EquipmentRecord", back_populates="sensors")
+    subsystem = relationship("SubsystemRecord", back_populates="sensors")
+    sub_cluster = relationship("FunctionalSubClusterRecord", back_populates="sensors")
+
+    __table_args__ = (
+        Index("idx_sensor_equip_subcluster", "equipment_id", "sub_cluster_id"),
     )
 
 
@@ -161,6 +315,7 @@ class SQLStorageManager:
         finally:
             session.close()
 
+
         return latest_map
 
     def save_limits(
@@ -234,6 +389,7 @@ class SQLStorageManager:
             raise
         finally:
             session.close()
+
 
         return inserted_count, skipped_count
 
@@ -333,6 +489,7 @@ class SQLStorageManager:
         finally:
             session.close()
 
+
     def get_advisory_by_timestamp(self, asset_id: str, target_timestamp: dt.datetime) -> Optional[Dict[str, Any]]:
         """Retrieve closest historical advisory from database matching target timestamp."""
         if self.engine is None:
@@ -363,6 +520,7 @@ class SQLStorageManager:
             return None
         finally:
             session.close()
+
 
     def bulk_save_predictive_advisories(self, advisories: List[Dict[str, Any]], batch_size: int = 1000) -> int:
         """Bulk insert a large historical list of predictive advisories into database."""
@@ -415,5 +573,106 @@ class SQLStorageManager:
             session.rollback()
             logger.error(f"Error bulk persisting predictive advisories to SQL: {e}")
             return inserted_total
+        finally:
+            session.close()
+
+
+
+    def get_equipment_hierarchy(self, field_code: str, equipment_name: str) -> Optional[Dict[str, Any]]:
+        """Query full asset ownership & hierarchy (Operator -> Field -> Equipment Type -> Equipment)."""
+        if self.engine is None:
+            return None
+
+        session = self.get_session()
+        try:
+            row = (
+                session.query(
+                    OperatorRecord.code.label("operator_code"),
+                    OperatorRecord.name.label("operator_name"),
+                    OperatorRecord.country.label("country"),
+                    FieldRecord.code.label("field_code"),
+                    FieldRecord.name.label("field_name"),
+                    EquipmentTypeRecord.code.label("equipment_type_code"),
+                    EquipmentTypeRecord.name.label("equipment_type_name"),
+                    EquipmentRecord.id.label("equipment_id"),
+                    EquipmentRecord.name.label("equipment_name"),
+                    EquipmentRecord.af_root_path.label("af_root_path"),
+                )
+                .join(FieldRecord, FieldRecord.operator_id == OperatorRecord.id)
+                .join(EquipmentRecord, EquipmentRecord.field_id == FieldRecord.id)
+                .join(EquipmentTypeRecord, EquipmentTypeRecord.id == EquipmentRecord.equipment_type_id)
+                .filter(
+                    func.lower(FieldRecord.code) == field_code.strip().lower(),
+                    func.lower(EquipmentRecord.name) == equipment_name.strip().lower(),
+                )
+                .first()
+            )
+            if not row:
+                return None
+            return dict(row._mapping)
+        finally:
+            session.close()
+
+    def get_sunburst_hierarchy(
+        self,
+        field_code: str,
+        equipment_name: str,
+        random_anomaly_range: Tuple[int, int] = (1, 2),
+    ) -> Optional[Dict[str, Dict[str, Dict[str, Dict[str, int]]]]]:
+        """Build 4-level nested JSON hierarchy for the Sunburst visualization module:
+        {
+          "<Precursor Family>": {
+            "<Functional Sub-Cluster>": {
+              "<Subsystem>": {
+                "<Sensor Name>": <anomaly_count>
+              }
+            }
+          }
+        }
+        Returns None if (field_code, equipment_name) does not exist in DB.
+        """
+        if self.engine is None:
+            return None
+
+        session = self.get_session()
+        try:
+            rows = (
+                session.query(
+                    PrecursorFamilyRecord.name.label("family_name"),
+                    FunctionalSubClusterRecord.name.label("sub_cluster_name"),
+                    SubsystemRecord.name.label("subsystem_name"),
+                    SensorCatalogRecord.sensor_name.label("sensor_name"),
+                )
+                .join(EquipmentRecord, SensorCatalogRecord.equipment_id == EquipmentRecord.id)
+                .join(FieldRecord, EquipmentRecord.field_id == FieldRecord.id)
+                .join(SubsystemRecord, SensorCatalogRecord.subsystem_id == SubsystemRecord.id)
+                .join(FunctionalSubClusterRecord, SensorCatalogRecord.sub_cluster_id == FunctionalSubClusterRecord.id)
+                .join(PrecursorFamilyRecord, FunctionalSubClusterRecord.family_id == PrecursorFamilyRecord.id)
+                .filter(
+                    func.lower(FieldRecord.code) == field_code.strip().lower(),
+                    func.lower(EquipmentRecord.name) == equipment_name.strip().lower(),
+                )
+                .order_by(
+                    PrecursorFamilyRecord.code.asc(),
+                    FunctionalSubClusterRecord.name.asc(),
+                    SubsystemRecord.name.asc(),
+                    SensorCatalogRecord.catalog_no.asc(),
+                    SensorCatalogRecord.sensor_name.asc(),
+                )
+                .all()
+            )
+
+            if not rows:
+                return None
+
+            low, high = random_anomaly_range
+            sunburst: Dict[str, Dict[str, Dict[str, Dict[str, int]]]] = {}
+            for family_name, sub_cluster_name, subsystem_name, sensor_name in rows:
+                fam_dict = sunburst.setdefault(family_name, {})
+                subcl_dict = fam_dict.setdefault(sub_cluster_name, {})
+                subsys_dict = subcl_dict.setdefault(subsystem_name, {})
+                subsys_dict[sensor_name] = random.randint(low, high)
+
+            return sunburst
         finally:
             session.close()
