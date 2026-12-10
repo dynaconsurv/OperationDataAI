@@ -1,8 +1,10 @@
 # Local Database Entity-Relationship Diagram (`DATABASE_ERD.md`)
 
 **Database File:** [`data/operating_limits.db`](file:///C:/Users/Fuad/Documents/dev/PTTEP%20AI/data/operating_limits.db) (SQLite / MS SQL Server compatible via [`sql_storage.py`](file:///C:/Users/Fuad/Documents/dev/PTTEP%20AI/src/module1_pi_ingestion/sql_storage.py))  
-**Seeding Script:** [`seed_precursor_mapping_db.py`](file:///C:/Users/Fuad/Documents/dev/PTTEP%20AI/seed_precursor_mapping_db.py)  
-**REST API Endpoint:** `GET /module/sunburst/{field}/{equipment_name}` (e.g., `/module/sunburst/borf/GT-2420A`) in [`src/api/app.py`](file:///C:/Users/Fuad/Documents/dev/PTTEP%20AI/src/api/app.py)
+**Seeding Scripts:** [`seed_precursor_mapping_db.py`](file:///C:/Users/Fuad/Documents/dev/PTTEP%20AI/seed_precursor_mapping_db.py) | [`seed_performance_envelopes_db.py`](file:///C:/Users/Fuad/Documents/dev/PTTEP%20AI/seed_performance_envelopes_db.py)  
+**REST API Endpoints:**
+- `GET /module/sunburst/{field}/{equipment_name}` (e.g., `/module/sunburst/borf/GT-2420A`)
+- `GET /module/envelope/{field}/{sensor_a}/{sensor_b}` (e.g., `/module/envelope/borf/Exhaust%20Temperature%207/Exhaust%20Temperature%206`)
 
 ---
 
@@ -18,6 +20,11 @@ erDiagram
     subsystems ||--o{ sensors : "groups"
     precursor_families ||--o{ functional_sub_clusters : "divided_into"
     functional_sub_clusters ||--o{ sensors : "classifies"
+    sensors ||--o| sensor_performance_envelopes : "has_2d_kde_envelope"
+    sensors ||--o{ sensor_performance_envelopes : "x_axis_reference"
+    equipment ||--o{ sensor_correlated_pairs : "tracks_pairs"
+    sensors ||--o{ sensor_correlated_pairs : "sensor_a_precursor"
+    sensors ||--o{ sensor_correlated_pairs : "sensor_b_partner"
     sensors ||--o{ operating_limits : "af_path_ref"
     equipment ||--o{ predictive_advisories : "asset_id_ref"
 
@@ -106,6 +113,36 @@ erDiagram
         DATETIME updated_at
     }
 
+    sensor_performance_envelopes {
+        INTEGER id PK
+        INTEGER sensor_id FK "UK -> sensors.id (1 row per sensor)"
+        INTEGER x_axis_sensor_id FK "-> sensors.id (HP Shaft Magnetic Speed Pick Up)"
+        VARCHAR x_axis_name "HP Shaft Magnetic Speed Pick Up"
+        VARCHAR x_axis_unit "RPM"
+        INTEGER grid_size "50 (50x50 Plotly contour grid)"
+        INTEGER sample_count "Running-state samples used for 2D KDE"
+        FLOAT x_min
+        FLOAT x_max
+        FLOAT y_min
+        FLOAT y_max
+        TEXT x_grid_json "JSON array[50] of X coordinates"
+        TEXT y_grid_json "JSON array[50] of Y coordinates"
+        TEXT z_grid_json "JSON matrix[50][50] normalized 0.0..1.0"
+        DATETIME updated_at
+    }
+
+    sensor_correlated_pairs {
+        INTEGER id PK
+        INTEGER equipment_id FK "-> equipment.id"
+        INTEGER sensor_a_id FK "-> sensors.id (Trip Precursor)"
+        INTEGER sensor_b_id FK "-> sensors.id (Correlated Partner)"
+        FLOAT pearson_r
+        FLOAT spearman_rho
+        INTEGER optimal_lag_sec
+        VARCHAR coupling_remark
+        DATETIME updated_at
+    }
+
     predictive_advisories {
         INTEGER id PK
         DATETIME timestamp
@@ -143,6 +180,8 @@ erDiagram
 | **`precursor_families`** | The 5 high-level Precursor Families (`A` through `E`). | `5` |
 | **`functional_sub_clusters`** | The 17 functional sub-clusters under Families `A`–`E` (with Overlay Group mapping and engineering grouping remarks). | `17` |
 | **`sensors`** | Master catalog of all **158 sensors**, linking each tag to its `equipment`, `subsystem`, `functional_sub_cluster`, Digital Twin formulas ($\beta_0, \sigma_r, \hat{Y}, Z$), and historical trip lead-time statistics. | `158` |
+| **`sensor_performance_envelopes`** | Precomputed **50×50 2D Gaussian KDE density grids** (`x_grid_json`, `y_grid_json`, `z_grid_json` normalized `0.0–1.0`) per sensor against `HP Shaft Magnetic Speed Pick Up` (RPM). Stores 1 row per sensor ($O(N)=158$) to serve any of the 12,403 `(Sensor A, Sensor B)` pairs in <5 ms directly from DB. | `158` |
+| **`sensor_correlated_pairs`** | Ranked pairwise correlation metadata (`pearson_r`, `spearman_rho`, `optimal_lag_sec`, `coupling_remark`) between Trip Precursor Sensor A and Partner Sensor B. | `80` |
 | **`operating_limits`** | Existing statistical operating limits (`LL`, `L`, `Normal`, `H`, `HH`) per `af_path`. | Existing |
 | **`predictive_advisories`** | Existing historical Digital Twin anomaly advisories per `asset_id`. | Existing |
 

@@ -27,8 +27,20 @@ logger = get_logger("PredictiveAPI")
 # Global singleton digital twin model
 twin_model: Optional[CorrelationDigitalTwin] = None
 config_manager: Optional[ConfigManager] = None
+sql_storage_manager: Optional[Any] = None
 telemetry_cache: Optional[pd.DataFrame] = None
 cache_last_mtime: float = 0.0
+
+
+def _get_sql_manager():
+    """Return a cached SQLStorageManager singleton to avoid repeated DB reconnect timeouts."""
+    global sql_storage_manager, config_manager
+    if config_manager is None:
+        config_manager = ConfigManager()
+    if sql_storage_manager is None:
+        from src.module1_pi_ingestion.sql_storage import SQLStorageManager
+        sql_storage_manager = SQLStorageManager(config_manager.load_config())
+    return sql_storage_manager
 
 
 def _get_latest_telemetry() -> pd.DataFrame:
@@ -453,9 +465,7 @@ def get_module_visualization_data(
             detail=f"Unsupported module '{module_name}'. Currently supported modules: ['sunburst'].",
         )
 
-    from src.module1_pi_ingestion.sql_storage import SQLStorageManager
-
-    sql_mgr = SQLStorageManager(config_manager.load_config())
+    sql_mgr = _get_sql_manager()
     sunburst_data = sql_mgr.get_sunburst_hierarchy(
         field_code=field,
         equipment_name=equipment_name,
@@ -469,6 +479,40 @@ def get_module_visualization_data(
         )
 
     return sunburst_data
+
+
+@app.get("/module/envelope/{field}/{sensor_a}/{sensor_b}", tags=["Visualization"])
+@app.get("/api/v1/module/envelope/{field}/{sensor_a}/{sensor_b}", tags=["Visualization"])
+def get_performance_envelope_data(
+    field: str,
+    sensor_a: str,
+    sensor_b: str,
+    equipment: Optional[str] = Query(None, description="Optional equipment filter (e.g., GT-2420A)"),
+) -> Dict[str, Any]:
+    """Serve precomputed 2D KDE Performance Envelope JSON directly from operating_limits.db
+    for rendering dual-axis contour charts in PI Vision (custom_symbol/sym-perfenvelope.js).
+
+    Example:
+      GET /module/envelope/borf/Exhaust%20Temperature%207/Exhaust%20Temperature%206
+    """
+    sql_mgr = _get_sql_manager()
+    eq_filter = equipment if isinstance(equipment, str) and equipment.strip() else None
+    result = sql_mgr.get_performance_envelope_pair(
+        field_code=field,
+        sensor_a_name=sensor_a,
+        sensor_b_name=sensor_b,
+        equipment_name=eq_filter,
+    )
+
+    if result is None:
+        raise HTTPException(status_code=503, detail="Database engine is not initialized.")
+    if "_missing" in result:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Performance envelope not found in field='{field}' for sensor(s): {result['_missing']}.",
+        )
+
+    return result
 
 
 @app.get("/api/v1/card-html", response_class=HTMLResponse, tags=["Visualization"])

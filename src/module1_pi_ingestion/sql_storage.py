@@ -220,6 +220,53 @@ class SensorCatalogRecord(Base):
     )
 
 
+class SensorPerformanceEnvelopeRecord(Base):
+    """Precomputed 2D KDE performance envelope density grid per sensor vs. load/speed X-axis.
+
+    Storing 1 row per sensor (O(N) = 158 rows) enables instant O(1) lookup for any of the
+    12,403 possible (Sensor A, Sensor B) pairs without duplicating grids or reading Parquet
+    on every API request.
+    """
+
+    __tablename__ = "sensor_performance_envelopes"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    sensor_id = Column(Integer, ForeignKey("sensors.id"), nullable=False, unique=True, index=True)
+    x_axis_sensor_id = Column(Integer, ForeignKey("sensors.id"), nullable=False, index=True)
+    x_axis_name = Column(String(255), nullable=False)
+    x_axis_unit = Column(String(50), nullable=False, default="RPM")
+    grid_size = Column(Integer, nullable=False, default=50)
+    sample_count = Column(Integer, nullable=False, default=0)
+    x_min = Column(Float, nullable=False)
+    x_max = Column(Float, nullable=False)
+    y_min = Column(Float, nullable=False)
+    y_max = Column(Float, nullable=False)
+    x_grid_json = Column(Text, nullable=False)
+    y_grid_json = Column(Text, nullable=False)
+    z_grid_json = Column(Text, nullable=False)
+    updated_at = Column(DateTime, default=lambda: dt.datetime.now(dt.timezone.utc))
+
+
+class SensorCorrelatedPairRecord(Base):
+    """Ranked pairwise correlation metadata between Sensor A (Trip Precursor) and Sensor B (Partner)."""
+
+    __tablename__ = "sensor_correlated_pairs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    equipment_id = Column(Integer, ForeignKey("equipment.id"), nullable=False, index=True)
+    sensor_a_id = Column(Integer, ForeignKey("sensors.id"), nullable=False, index=True)
+    sensor_b_id = Column(Integer, ForeignKey("sensors.id"), nullable=False, index=True)
+    pearson_r = Column(Float, nullable=True)
+    spearman_rho = Column(Float, nullable=True)
+    optimal_lag_sec = Column(Integer, nullable=False, default=0)
+    coupling_remark = Column(String(255), nullable=True)
+    updated_at = Column(DateTime, default=lambda: dt.datetime.now(dt.timezone.utc))
+
+    __table_args__ = (
+        UniqueConstraint("sensor_a_id", "sensor_b_id", name="uq_sensor_pair_a_b"),
+    )
+
+
 class SQLStorageManager:
     """Manages database connection and persistence of operating limits."""
 
@@ -674,5 +721,126 @@ class SQLStorageManager:
                 subsys_dict[sensor_name] = random.randint(low, high)
 
             return sunburst
+        finally:
+            session.close()
+
+    def get_performance_envelope_pair(
+        self,
+        field_code: str,
+        sensor_a_name: str,
+        sensor_b_name: str,
+        equipment_name: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Retrieve precomputed 2D KDE performance envelope grids directly from DB
+        for a pair of sensors (Sensor A, Sensor B) in the format expected by
+        HybridPdM's custom_symbol/sym-perfenvelope.js.
+        """
+        if self.engine is None:
+            return None
+
+        import json
+
+        session = self.get_session()
+        try:
+            def _fetch_sensor_env(s_query: str):
+                q_norm = s_query.strip().lower()
+                q = (
+                    session.query(
+                        SensorCatalogRecord,
+                        SensorPerformanceEnvelopeRecord,
+                        EquipmentRecord.name.label("equipment_name"),
+                        EquipmentRecord.id.label("equipment_id"),
+                        FieldRecord.code.label("field_code"),
+                    )
+                    .join(
+                        SensorPerformanceEnvelopeRecord,
+                        SensorPerformanceEnvelopeRecord.sensor_id == SensorCatalogRecord.id,
+                    )
+                    .join(EquipmentRecord, SensorCatalogRecord.equipment_id == EquipmentRecord.id)
+                    .join(FieldRecord, EquipmentRecord.field_id == FieldRecord.id)
+                    .filter(func.lower(FieldRecord.code) == field_code.strip().lower())
+                )
+                if equipment_name:
+                    q = q.filter(func.lower(EquipmentRecord.name) == equipment_name.strip().lower())
+
+                # Exact case-insensitive match on sensor_name first
+                exact = q.filter(func.lower(SensorCatalogRecord.sensor_name) == q_norm).first()
+                if exact:
+                    return exact
+
+                # Fallback: underscore/hyphen normalized match
+                q_spaced = q_norm.replace("_", " ")
+                exact2 = q.filter(func.lower(SensorCatalogRecord.sensor_name) == q_spaced).first()
+                if exact2:
+                    return exact2
+
+                # Fallback: full af_path match
+                return q.filter(func.lower(SensorCatalogRecord.af_path) == q_norm).first()
+
+            res_a = _fetch_sensor_env(sensor_a_name)
+            res_b = _fetch_sensor_env(sensor_b_name)
+            if not res_a or not res_b:
+                missing = []
+                if not res_a:
+                    missing.append(sensor_a_name)
+                if not res_b:
+                    missing.append(sensor_b_name)
+                return {"_missing": missing}
+
+            s_a, env_a, eq_name, eq_id, f_code = res_a
+            s_b, env_b, _, _, _ = res_b
+
+            # Lookup optional correlation metadata between (s_a, s_b) in either direction
+            pair_rec = (
+                session.query(SensorCorrelatedPairRecord)
+                .filter(
+                    (
+                        (SensorCorrelatedPairRecord.sensor_a_id == s_a.id)
+                        & (SensorCorrelatedPairRecord.sensor_b_id == s_b.id)
+                    )
+                    | (
+                        (SensorCorrelatedPairRecord.sensor_a_id == s_b.id)
+                        & (SensorCorrelatedPairRecord.sensor_b_id == s_a.id)
+                    )
+                )
+                .first()
+            )
+
+            corr_meta = None
+            if pair_rec:
+                corr_meta = {
+                    "pearson_r": round(float(pair_rec.pearson_r), 4) if pair_rec.pearson_r is not None else None,
+                    "spearman_rho": round(float(pair_rec.spearman_rho), 4) if pair_rec.spearman_rho is not None else None,
+                    "optimal_lag_sec": int(pair_rec.optimal_lag_sec or 0),
+                    "coupling_remark": pair_rec.coupling_remark,
+                }
+
+            return {
+                "field": f_code,
+                "equipment": eq_name,
+                "x_axis": {
+                    "name": env_a.x_axis_name,
+                    "unit": env_a.x_axis_unit,
+                },
+                "correlation": corr_meta,
+                "s1": {
+                    "name": s_a.sensor_name,
+                    "af_path": s_a.af_path,
+                    "grid": {
+                        "x": json.loads(env_a.x_grid_json),
+                        "y": json.loads(env_a.y_grid_json),
+                        "z": json.loads(env_a.z_grid_json),
+                    },
+                },
+                "s2": {
+                    "name": s_b.sensor_name,
+                    "af_path": s_b.af_path,
+                    "grid": {
+                        "x": json.loads(env_b.x_grid_json),
+                        "y": json.loads(env_b.y_grid_json),
+                        "z": json.loads(env_b.z_grid_json),
+                    },
+                },
+            }
         finally:
             session.close()
