@@ -1,0 +1,27 @@
+<service>
+  <id>PTTEP_GT2420A_API</id>
+  <name>PTTEP GT-2420A Predictive Analytics REST API</name>
+  <description>FastAPI REST Service serving GT-2420A Digital Twin Advisories, Sunburst, and Performance Envelope endpoints on port 8000.</description>
+
+  <!-- Update executable path if Python is installed elsewhere (run: where python) -->
+  <executable>C:\Users\PAM-ProdOps-PDMS2\AppData\Local\Programs\Python\Python310\python.exe</executable>
+  <arguments>-m uvicorn src.api.app:app --host 0.0.0.0 --port 8000</arguments>
+  <workingdirectory>D:\OperationDataAI-main</workingdirectory>
+
+  <env name="PYTHONUNBUFFERED" value="1" />
+
+  <startmode>Automatic</startmode>
+  <stoptimeout>15 sec</stoptimeout>
+
+  <!-- Automatically restart if the service crashes -->
+  <onfailure action="restart" delay="10 sec" />
+  <onfailure action="restart" delay="30 sec" />
+  <resetfailure>1 hour</resetfailure>
+
+  <!-- Rolling log files in logs/ -->
+  <logpath>D:\OperationDataAI-main\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>8</keepFiles>
+  </log>
+</service>

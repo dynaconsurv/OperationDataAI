@@ -155,6 +155,76 @@ Key Endpoints:
 - **`GET /module/{module_name}/{field}/{equipment_name}`** *(alias `/api/v1/module/...`)*:
   - Example: **`GET /module/sunburst/borf/GT-2420A`**
   - Queries the relational DB (`PTTEP → BORF → GTG → GT-2420A`) and returns a 4-level nested JSON structure (`Precursor Family → Functional Sub-Cluster → Subsystem → Sensor Name: anomaly_count`) for frontend Sunburst charts (currently returning placeholder random counts `1–2` per sensor until live anomaly counting is attached).
+- **`GET /module/envelope/{field}/{sensor_a}/{sensor_b}`** *(alias `/api/v1/module/envelope/...`)*:
+  - Example: **`GET /module/envelope/borf/Exhaust%20Temperature%207/Exhaust%20Temperature%206`**
+  - Retrieves precomputed 50×50 2D Gaussian KDE performance envelope grids directly from `data/operating_limits.db` (`~2 ms` response) in the exact Plotly contour JSON format expected by `sym-perfenvelope.js`.
+
+---
+
+## 🛠️ Running the REST API as a Windows Service (WinSW)
+
+To run the FastAPI REST API (`uvicorn src.api.app:app`) automatically in the background on Windows Server—starting on boot and auto-restarting on failure—use **WinSW (Windows Service Wrapper)**.
+
+A ready-to-use configuration template is included at [`service/pttep_api_service.xml`](file:///C:/Users/Fuad/Documents/dev/PTTEP%20AI/service/pttep_api_service.xml).
+
+### Step 1: Download WinSW
+1. Download **`WinSW-x64.exe`** (v2.12.0 or v3.x) from the official GitHub releases:
+   - `https://github.com/winsw/winsw/releases`
+2. Copy `WinSW-x64.exe` into the `service\` folder of the repository (e.g., `D:\OperationDataAI-main\service\`).
+3. **Rename** `WinSW-x64.exe` to match the XML filename exactly:
+   ```
+   D:\OperationDataAI-main\service\pttep_api_service.exe
+   D:\OperationDataAI-main\service\pttep_api_service.xml
+   ```
+
+### Step 2: Verify Paths in `service/pttep_api_service.xml`
+Open `service\pttep_api_service.xml` and confirm `<executable>`, `<workingdirectory>`, and `<logpath>` match your server:
+- To check your exact Python path in PowerShell:
+  ```powershell
+  (Get-Command python).Source
+  ```
+- Confirm `uvicorn` is installed in that Python environment:
+  ```powershell
+  python -m uvicorn --version
+  ```
+- Confirm the local DB is seeded before starting the service:
+  ```powershell
+  python seed_precursor_mapping_db.py
+  python seed_performance_envelopes_db.py
+  ```
+
+### Step 3: Install & Start the Windows Service (Run PowerShell as Administrator)
+```powershell
+cd "D:\OperationDataAI-main\service"
+
+# 1. Install the service
+.\pttep_api_service.exe install
+
+# 2. Start the service
+.\pttep_api_service.exe start
+
+# 3. Check service status
+.\pttep_api_service.exe status
+```
+
+### Step 4: Verify the API & Open Firewall Port (if accessed from PI Vision / other machines)
+```powershell
+# Verify locally
+Invoke-RestMethod http://localhost:8000/health
+Invoke-RestMethod http://localhost:8000/module/sunburst/borf/GT-2420A
+
+# Allow inbound TCP port 8000 in Windows Firewall (Run as Administrator)
+New-NetFirewallRule -DisplayName "PTTEP GT-2420A REST API (8000)" -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow
+```
+
+### Common WinSW Management Commands
+```powershell
+cd "D:\OperationDataAI-main\service"
+.\pttep_api_service.exe stop       # Stop the API service
+.\pttep_api_service.exe restart    # Restart after git pull or config changes
+.\pttep_api_service.exe uninstall  # Remove the Windows service
+```
+Logs are written automatically with size-based rotation to `D:\OperationDataAI-main\logs\pttep_api_service.out.log` and `pttep_api_service.err.log`.
 
 ---
 
