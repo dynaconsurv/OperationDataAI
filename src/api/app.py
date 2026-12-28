@@ -481,6 +481,25 @@ def get_module_visualization_data(
     return sunburst_data
 
 
+@app.get("/module/envelope", tags=["Visualization"])
+@app.get("/api/v1/module/envelope", tags=["Visualization"])
+def list_available_envelope_sensors(
+    field: Optional[str] = Query(None, description="Optional field filter (e.g., borf)"),
+    equipment: Optional[str] = Query(None, description="Optional equipment filter (e.g., GT-2420A)"),
+) -> Dict[str, Any]:
+    """List all available sensors that have precomputed 2D KDE performance envelopes
+    in operating_limits.db, along with recommended correlated (sensor_a, sensor_b) pairs
+    for populating frontend dropdowns.
+    """
+    sql_mgr = _get_sql_manager()
+    f_filter = field if isinstance(field, str) and field.strip() else None
+    eq_filter = equipment if isinstance(equipment, str) and equipment.strip() else None
+    return sql_mgr.get_available_envelope_sensors(
+        field_code=f_filter,
+        equipment_name=eq_filter,
+    )
+
+
 @app.get("/module/envelope/{field}/{sensor_a}/{sensor_b}", tags=["Visualization"])
 @app.get("/api/v1/module/envelope/{field}/{sensor_a}/{sensor_b}", tags=["Visualization"])
 def get_performance_envelope_data(

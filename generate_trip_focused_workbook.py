@@ -1836,6 +1836,353 @@ def main():
     print(f"Saved complete 158-sensor Precursor Family markdown guide to: {md_out_path}")
 
     # =========================================================================
+    # Helper for 0-100% normalization on driver overlay charts
+    # =========================================================================
+    def norm_0_100(series: pd.Series, invert: bool = False) -> pd.Series:
+        s_min, s_max = float(series.min()), float(series.max())
+        if abs(s_max - s_min) < 1e-9:
+            return pd.Series(50.0, index=series.index)
+        n = (series - s_min) / (s_max - s_min) * 100.0
+        return (100.0 - n) if invert else n
+
+    c_nz = r"MALAYSIA\BORF\GTG\GT-2420A\Gas Turbine Engine\Turbine 2nd Stage Nozzles Position"
+    c_p2 = r"MALAYSIA\BORF\GTG\GT-2420A\Fuel Gas System\Interstage Fuel Gas Pressure Pressure 2"
+    c_pu = r"MALAYSIA\BORF\GTG\GT-2420A\Fuel Gas System\Fuel Gas Pressure Upstream Valve Pressure"
+    c_fl = r"MALAYSIA\BORF\GTG\GT-2420A\Compressor Process\2nd Stage Compressor Inlet Flow"
+    c_ax = r"MALAYSIA\BORF\GTG\GT-2420A\Gas Turbine Engine\HP Rotor Axial Displacement Displacement Probe Proximitor 2"
+    c_hy = r"MALAYSIA\BORF\GTG\GT-2420A\Hydraulic System\Hydraulic Oil Header Low Pressure"
+    c_cd = r"MALAYSIA\BORF\GTG\GT-2420A\Gas Turbine Engine\Axial Compressor Discharge Pressure"
+
+    # =========================================================================
+    # TAB 9: 9_HP_Speed_Drivers_Ev4_Ev5 (Hard Emergency Trips #4 & #5 Driver Visualizer)
+    # =========================================================================
+    ws9 = wb.create_sheet(title="9_HP_Speed_Drivers_Ev4_Ev5")
+    ws9.views.sheetView[0].showGridLines = True
+
+    ws9.merge_cells("A1:Q1")
+    ws9["A1"] = "HARD EMERGENCY TRIPS #4 & #5 — HP SHAFT SPEED MULTI-FACTOR DRIVER VISUALIZATION (10-SECOND CAUSE & EFFECT)"
+    ws9["A1"].font = title_font
+    ws9["A1"].fill = title_fill
+    ws9["A1"].alignment = Alignment(horizontal="center", vertical="center")
+    ws9.row_dimensions[1].height = 28
+
+    ws9.merge_cells("A2:Q2")
+    ws9["A2"] = "Proves what drives HP Shaft Speed oscillations alongside Interstage Fuel Gas Pressure 2: (1) Turbine 2nd Stage Nozzles & HP Axial Disp lead HP Speed by 30s, (2) 2nd Stage Comp Flow swings 26%, (3) Upstream Fuel Header Pressure sags/surges."
+    ws9["A2"].font = bold_font
+    ws9["A2"].fill = subhdr_fill
+
+    # Section 1: Factor Summary Table (Rows 4-11)
+    ws9.merge_cells("A4:Q4")
+    ws9["A4"] = "1. PROVEN PHYSICAL DRIVERS OF HP SHAFT SPEED IN HARD TRIPS #4 & #5 (10-SECOND LEAD/LAG PROOF)"
+    ws9["A4"].font = section_font
+    ws9["A4"].fill = subhdr_fill
+
+    drv_sum_hdrs = [
+        "Driver Factor #",
+        "Sensor Name",
+        "Subsystem",
+        "Event #4 Correlation (r₀)",
+        "Event #4 Peak Lag Corr",
+        "Timing vs. HP Speed",
+        "Event #4 Pre-Trip Range",
+        "Event #5 Pre-Trip Range",
+        "Physical Mechanism & Why It Drives HP Shaft Speed"
+    ]
+    ws9.merge_cells("I5:Q5")
+    for ci, h in enumerate(drv_sum_hdrs, 1):
+        c = ws9.cell(row=5, column=ci, value=h)
+        c.font = header_font
+        c.fill = header_fill
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        c.border = grid_border
+    for ci in range(9, 18):
+        ws9.cell(row=5, column=ci).fill = header_fill
+        ws9.cell(row=5, column=ci).border = grid_border
+    ws9.row_dimensions[5].height = 24
+
+    driver_rows_meta = [
+        ("Factor 1 (LEADS 30s)", "Turbine 2nd Stage Nozzles Position", "Gas Turbine Engine", -0.520, -0.924, "LEADS HP by 30s", "11.24° – 12.62°", "10.18° – 15.02°", "Controls enthalpy split between HP and LP turbines. Closing Noz2 shifts energy to HP shaft, causing HP Speed to surge 30s later."),
+        ("Factor 1b (LEADS 30s)", "HP Rotor Axial Displacement Proximitor 2", "Gas Turbine Engine", +0.560, +0.927, "LEADS HP by 30s", "0.130 – 0.149 mm", "0.015 – 0.097 mm", "Confirms aerodynamic thrust shift across HP rotor 30s ahead of HP Speed peak, matching 2nd Stage Nozzle actuation."),
+        ("Factor 2 (Process Load)", "2nd Stage Compressor Inlet Flow", "Compressor Process", +0.952, +0.952, "Simultaneous (0s)", "34.05 – 43.22 (26% swing)", "14.40 – 34.00", "Process compressor load surges every 3 minutes, forcing LP governor to continuously cycle 2nd Stage Nozzles and fuel valves."),
+        ("Factor 3 (Fuel Supply)", "Fuel Gas Pressure Upstream Valve Pressure", "Fuel Gas System", -0.939, -0.939, "Simultaneous (0s)", "289.5 – 298.9 psi", "180.8 – 387.4 psi (+207!)", "Upstream fuel header sagged to 180.8 psi in Ev5 (saturating SRV at 99.9%) then surged +207 psi to 387.4 psi, causing HP overshoot."),
+        ("Factor 4 (Regulated P2)", "Interstage Fuel Gas Pressure Pressure 2", "Fuel Gas System", +0.892, +0.892, "Simultaneous (0s)", "205.8 – 214.1 psi", "179.6 – 215.3 psi", "Regulated by SRV proportional to HP Speed; tracks HP Speed directly and reacts to upstream header pressure surges."),
+        ("Factor 5 (Governor Lag)", "Fuel Gas Control Valve Position (FCV)", "Fuel Gas System", +0.447, +0.931, "LAGS HP by 30s", "52.6% – 58.2%", "33.4% – 38.7%", "FCV peaks 30s AFTER HP Speed, confirming fuel valve modulation is chasing the Nozzle/Load oscillation rather than starting it."),
+        ("Factor 6 (Actuation)", "Hydraulic Oil Header Low Pressure", "Hydraulic System", +0.914, +0.914, "Simultaneous (0s)", "1,150.0 – 1,170.7 psi", "1,156.6 – 1,173.1 psi", "Shaft-driven hydraulic/control oil header oscillates as servo actuators continuously stroke 2nd Stage Nozzles, SRV, and FCV."),
+    ]
+    for r_off, drow in enumerate(driver_rows_meta, start=6):
+        is_lead = "LEADS" in drow[0]
+        for ci, val in enumerate(drow, 1):
+            c = ws9.cell(row=r_off, column=ci, value=val)
+            if ci in (1, 2, 6):
+                c.font = trip_font if is_lead else bold_font
+            if ci in (4, 5):
+                c.number_format = "+0.000;-0.000;0.000"
+            if is_lead and ci <= 8:
+                c.fill = warn_fill
+        ws9.merge_cells(start_row=r_off, start_column=9, end_row=r_off, end_column=17)
+        for ci in range(1, 18):
+            ws9.cell(row=r_off, column=ci).border = grid_border
+
+    def write_driver_event_block(ws_target, start_row, ev_id, title_text, rel_min_start, rel_max_end, add_fuel_chart=True):
+        """Write 10s raw + 0-100% normalized driver table and embed visual overlay LineCharts."""
+        g_al = event_aligned_data[ev_id]
+        g_sub = g_al.loc[(g_al.index >= rel_min_start) & (g_al.index <= rel_max_end)].copy()
+        # Normalize on PRE-TRIP portion (< 0s) so trip drop doesn't squash pre-trip wave visibility, then clip 0..110
+        pre_only = g_sub.loc[g_sub.index < 0]
+        if len(pre_only) < 5:
+            pre_only = g_sub
+
+        def norm_by_pre(col_name, invert=False):
+            p_min, p_max = float(pre_only[col_name].min()), float(pre_only[col_name].max())
+            if abs(p_max - p_min) < 1e-9:
+                return pd.Series(50.0, index=g_sub.index)
+            n = (g_sub[col_name] - p_min) / (p_max - p_min) * 100.0
+            if invert:
+                n = 100.0 - n
+            return n.clip(-10.0, 110.0)
+
+        n_hp = norm_by_pre(hp_col, invert=False)
+        n_nz = norm_by_pre(c_nz, invert=True)    # Inverted so closing Noz2 rises with HP Speed!
+        n_ax = norm_by_pre(c_ax, invert=False)
+        n_fl = norm_by_pre(c_fl, invert=False)
+        n_p2 = norm_by_pre(c_p2, invert=False)
+        n_pu = norm_by_pre(c_pu, invert=True)    # Inverted so upstream pressure sag aligns with demand!
+
+        ws_target.merge_cells(start_row=start_row, start_column=1, end_row=start_row, end_column=17)
+        ws_target.cell(row=start_row, column=1, value=title_text).font = title_font
+        ws_target.cell(row=start_row, column=1).fill = header_fill
+        ws_target.row_dimensions[start_row].height = 24
+        hdr_r = start_row + 1
+
+        cols_hdr = [
+            "10s Timestamp (UTC)",
+            "Seconds to t-0",
+            "HP Speed (Norm 0-100%)",
+            "2nd Stg Noz [Inverted] (Norm)",
+            "HP Axial Disp 2 (Norm)",
+            "2nd Stg Flow (Norm)",
+            "Interstage Fuel P2 (Norm)",
+            "Upstream Fuel [Inverted] (Norm)",
+            "Raw HP Speed (RPM)",
+            "Raw LP Speed (RPM)",
+            "Raw 2nd Stg Noz (°)",
+            "Raw Interstage P2",
+            "Raw Upstream Fuel",
+            "Raw SRV (%)",
+            "Raw FCV (%)",
+            "Raw 2nd Stg Flow",
+            "Raw Hyd Oil Press",
+            "Fuel Header Instability Highlight (Normal P_Up: 291.5–297.1 psi)",
+        ]
+        for ci, h_t in enumerate(cols_hdr, 1):
+            c = ws_target.cell(row=hdr_r, column=ci, value=h_t)
+            c.font = header_font
+            c.fill = header_fill
+            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            c.border = grid_border
+        ws_target.row_dimensions[hdr_r].height = 26
+
+        first_r = hdr_r + 1
+        cur_r = first_r
+        for rel_s, r_s in g_sub.iterrows():
+            ts_str = pd.to_datetime(r_s["utc_timestamp"]).strftime("%H:%M:%S")
+            pu_v = float(r_s[c_pu])
+            srv_v = float(r_s[srv_col])
+            hp_v = float(r_s[hp_col])
+            # Flag exact Fuel Header instability windows (Normal P_Up = 291.5..297.1 psi pre-Aug 2026)
+            fuel_flag = "Normal"
+            fuel_hl = None
+            if ev_id in (4, 5):
+                if rel_s == 0:
+                    fuel_flag = "🔴 EXACT t-0 HARD TRIP"
+                    fuel_hl = "trip"
+                elif rel_s < 0:
+                    if pu_v < 250.0:
+                        fuel_flag = f"🔴 FUEL STARVATION (P_Up={pu_v:.1f} psi << 291.5; SRV={srv_v:.1f}%)"
+                        fuel_hl = "trip"
+                    elif pu_v > 305.0:
+                        fuel_flag = f"🔴 FUEL HEADER SURGE (P_Up={pu_v:.1f} psi >> 297.1!)"
+                        fuel_hl = "trip"
+                    elif pu_v < 291.5 or pu_v > 297.5:
+                        fuel_flag = f"🟡 FUEL HUNTING BAND (P_Up={pu_v:.1f} psi outside 291.5–297.1)"
+                        fuel_hl = "warn"
+
+            vals = [
+                ts_str,
+                int(rel_s),
+                round(float(n_hp.loc[rel_s]), 1),
+                round(float(n_nz.loc[rel_s]), 1),
+                round(float(n_ax.loc[rel_s]), 1),
+                round(float(n_fl.loc[rel_s]), 1),
+                round(float(n_p2.loc[rel_s]), 1),
+                round(float(n_pu.loc[rel_s]), 1),
+                round(hp_v, 1),
+                round(float(r_s[lp_col]), 1),
+                round(float(r_s[c_nz]), 2),
+                round(float(r_s[c_p2]), 2),
+                round(pu_v, 2),
+                round(srv_v, 2),
+                round(float(r_s[fcv_col]), 2),
+                round(float(r_s[c_fl]), 2),
+                round(float(r_s[c_hy]), 1),
+                fuel_flag,
+            ]
+            is_t0 = (rel_s == 0)
+            for ci, v in enumerate(vals, 1):
+                c = ws_target.cell(row=cur_r, column=ci, value=v)
+                if isinstance(v, float):
+                    c.number_format = "0.0" if ci <= 10 or ci == 17 else "0.00"
+                if is_t0:
+                    c.fill = trip_fill
+                    c.font = trip_font
+                elif fuel_hl == "trip" and ci in (1, 13, 14, 18):
+                    c.fill = trip_fill
+                    c.font = trip_font
+                elif fuel_hl == "warn" and ci in (13, 18):
+                    c.fill = warn_fill
+                    c.font = warn_font
+                c.border = grid_border
+            cur_r += 1
+        last_r = cur_r - 1
+
+        # Chart A: Normalized 0-100% Driver Overlay (visually shows 30s lead of Noz2 & HPAx2 before HP Speed)
+        ch1 = LineChart()
+        ch1.title = f"Event #{ev_id}: Normalized (0-100%) Driver Overlay — HP Speed vs. Noz2 (Inv), HPAx2, Flow & Fuel"
+        ch1.style = 10
+        ch1.y_axis.title = "Normalized Pre-Trip Scale (0–100%)"
+        ch1.x_axis.title = "Seconds Relative to t-0"
+        ch1.width = 28
+        ch1.height = 14
+        ch1.add_data(Reference(ws_target, min_col=3, min_row=hdr_r, max_col=8, max_row=last_r), titles_from_data=True)
+        ch1.set_categories(Reference(ws_target, min_col=2, min_row=first_r, max_row=last_r))
+        ws_target.add_chart(ch1, f"T{hdr_r}")
+
+        if add_fuel_chart:
+            # Chart B: Raw Fuel Supply Pressure & Valve Saturation (P2, Upstream Fuel, SRV%, FCV%)
+            ch2 = LineChart()
+            ch2.title = f"Event #{ev_id}: Fuel Supply Pressure (P2 & Upstream) vs. SRV & FCV Opening (%)"
+            ch2.style = 12
+            ch2.y_axis.title = "Pressure / Valve %"
+            ch2.x_axis.title = "Seconds Relative to t-0"
+            ch2.width = 28
+            ch2.height = 14
+            ch2.add_data(Reference(ws_target, min_col=12, min_row=hdr_r, max_col=15, max_row=last_r), titles_from_data=True)
+            ch2.set_categories(Reference(ws_target, min_col=2, min_row=first_r, max_row=last_r))
+            ws_target.add_chart(ch2, f"T{hdr_r + 28}")
+
+        return last_r + 3
+
+    # Write Event 4 (-20m to +1m) and Event 5 (-12m to +1m so full 03:09-03:21 starvation->surge is highlighted!)
+    next_r_ws9 = write_driver_event_block(
+        ws9, 14, 4,
+        "2. EVENT #4 (2026-01-05 01:23:20 UTC — HARD EMERGENCY TRIP #1): 10s DRIVER TRACE (-20m TO +1m)",
+        -1200, 60, add_fuel_chart=True
+    )
+    write_driver_event_block(
+        ws9, next_r_ws9, 5,
+        "3. EVENT #5 (2026-01-05 03:20:50 UTC — HARD EMERGENCY TRIP #2): 10s FUEL STARVATION & SURGE TRACE (-12m TO +1m)",
+        -720, 60, add_fuel_chart=True
+    )
+
+    ws9.freeze_panes = "C6"
+    t9_widths = [18, 15, 16, 18, 16, 16, 17, 18, 15, 15, 15, 15, 15, 13, 13, 15, 15, 48]
+    for i, w in enumerate(t9_widths, 1):
+        ws9.column_dimensions[get_column_letter(i)].width = w
+
+    # =========================================================================
+    # TAB 10: 10_Similar_Events_Compare (Cross-Event Comparison: Ev #4/#5 vs. Similar Events #2, #8, #9)
+    # =========================================================================
+    ws10 = wb.create_sheet(title="10_Similar_Events_Compare")
+    ws10.views.sheetView[0].showGridLines = True
+
+    ws10.merge_cells("A1:Q1")
+    ws10["A1"] = "CROSS-EVENT COMPARISON: HARD TRIPS #4 & #5 VS. SIMILAR HIGH-COUPLING EVENTS (#2, #8 & #9)"
+    ws10["A1"].font = title_font
+    ws10["A1"].fill = title_fill
+    ws10["A1"].alignment = Alignment(horizontal="center", vertical="center")
+    ws10.row_dimensions[1].height = 28
+
+    ws10.merge_cells("A2:Q2")
+    ws10["A2"] = "Events #2 (Oct 31), #8 (Apr 23), and #9 (Aug 19) exhibit the EXACT SAME 4-way HP Speed / 2nd Stage Nozzles / Upstream Fuel / 2nd Stage Flow coupling as Hard Trips #4 & #5. Compare their normalized 10s traces side-by-side below."
+    ws10["A2"].font = bold_font
+    ws10["A2"].fill = subhdr_fill
+
+    ws10.merge_cells("A4:Q4")
+    ws10["A4"] = "1. SIDE-BY-SIDE COMPARISON MATRIX — HARD TRIPS (#4, #5) VS. SIMILAR CONTROLLED STOPS (#2, #8, #9)"
+    ws10["A4"].font = section_font
+    ws10["A4"].fill = subhdr_fill
+
+    cmp_hdrs = [
+        "Event #",
+        "t-0 Timestamp (UTC)",
+        "Stop Type",
+        "HP Speed Range (RPM)",
+        "2nd Stg Noz Range (°)",
+        "r(HP, Noz2)",
+        "Upstream Fuel Range",
+        "r(HP, P_Up)",
+        "2nd Stg Flow Range",
+        "r(HP, Flow2)",
+        "Key Similarity & Difference vs. Hard Emergency Trips #4 & #5"
+    ]
+    ws10.merge_cells("K5:Q5")
+    for ci, h in enumerate(cmp_hdrs, 1):
+        c = ws10.cell(row=5, column=ci, value=h)
+        c.font = header_font
+        c.fill = header_fill
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        c.border = grid_border
+    for ci in range(11, 18):
+        ws10.cell(row=5, column=ci).fill = header_fill
+        ws10.cell(row=5, column=ci).border = grid_border
+    ws10.row_dimensions[5].height = 26
+
+    cmp_rows = [
+        (4, "2026-01-05 01:23:20", "HARD TRIP #1 (Solenoid Cut)", "5059.5 – 5137.6", "11.24 – 12.62", -0.924, "289.5 – 298.9 psi", -0.940, "34.1 – 43.2", +0.955, "Sustained 3-min hunting cycle at 100% full load (Noz2 leads HP by 30s) -> abrupt solenoid trip (SRV -> -2.8%)."),
+        (5, "2026-01-05 03:20:50", "HARD TRIP #2 (Restart Cut)", "4588.6 – 5152.3", "10.18 – 15.02", -0.263, "180.8 – 387.4 psi", +0.378, "14.4 – 34.0", +0.811, "Upstream fuel starvation (180.8 psi -> SRV 99.9% saturated) followed by +207 psi surge & Noz2 slam -> HP overshoot 5152 RPM -> hard trip."),
+        (2, "2025-10-31 07:03:50", "Fired Shutdown (DGS Amp DP)", "4766.4 – 5157.3", "9.91 – 15.04", -0.738, "289.0 – 299.7 psi", -0.881, "20.0 – 49.6", +0.922, "SAME 4-way coupling (r=-0.74 Noz2, r=-0.88 P_Up, r=+0.92 Flow2). Difference: Unit deloaded smoothly over 15m before fired stop instead of hunting at full load."),
+        (8, "2026-04-23 05:40:20", "Fired Shutdown (DGS Amp DP)", "4754.7 – 5134.3", "9.29 – 15.03", -0.660, "289.7 – 303.1 psi", -0.751, "19.4 – 44.1", +0.766, "SAME 4-way coupling (r=-0.66 Noz2, r=-0.75 P_Up, r=+0.77 Flow2) with Noz2 swinging 9.29°->15.03° during deload + Seal Gas Amp DP surge."),
+        (9, "2026-08-19 05:24:00", "Fired Shutdown (Load Ramp)", "4762.1 – 5114.6", "8.88 – 15.02", -0.762, "18.8 – 19.9 bar*", -0.726, "48.4 – 116.8", +0.887, "SAME 4-way coupling (r=-0.76 Noz2, r=-0.73 P_Up, r=+0.89 Flow2). *Note: PI pressure tags transitioned from psi to bar in Aug 2026."),
+    ]
+    for r_off, crow in enumerate(cmp_rows, start=6):
+        is_ht = crow[0] in (4, 5)
+        for ci, val in enumerate(crow, 1):
+            c = ws10.cell(row=r_off, column=ci, value=val)
+            if ci in (1, 2, 3):
+                c.font = trip_font if is_ht else bold_font
+            if ci in (6, 8, 10):
+                c.number_format = "+0.000;-0.000;0.000"
+                c.font = bold_font
+            if is_ht:
+                c.fill = trip_fill
+            elif r_off % 2 == 0:
+                c.fill = zebra_fill
+        ws10.merge_cells(start_row=r_off, start_column=11, end_row=r_off, end_column=17)
+        for ci in range(1, 18):
+            ws10.cell(row=r_off, column=ci).border = grid_border
+
+    # Write 10s Normalized Overlay Blocks & Charts for Similar Events #2, #8, and #9 on Tab 10
+    r_c = write_driver_event_block(
+        ws10, 13, 2,
+        "2. SIMILAR EVENT #2 (2025-10-31 07:03:50 UTC — r(HP,Noz2)=-0.738, r(HP,P_Up)=-0.881, r(HP,Flow2)=+0.922): -20m TO +1m",
+        -1200, 60, add_fuel_chart=False
+    )
+    r_c = write_driver_event_block(
+        ws10, r_c, 8,
+        "3. SIMILAR EVENT #8 (2026-04-23 05:40:20 UTC — r(HP,Noz2)=-0.660, r(HP,P_Up)=-0.751, r(HP,Flow2)=+0.766): -20m TO +1m",
+        -1200, 60, add_fuel_chart=False
+    )
+    write_driver_event_block(
+        ws10, r_c, 9,
+        "4. SIMILAR EVENT #9 (2026-08-19 05:24:00 UTC — r(HP,Noz2)=-0.762, r(HP,P_Up)=-0.726, r(HP,Flow2)=+0.887): -20m TO +1m",
+        -1200, 60, add_fuel_chart=False
+    )
+
+    ws10.freeze_panes = "C6"
+    for i, w in enumerate(t9_widths, 1):
+        ws10.column_dimensions[get_column_letter(i)].width = w
+
+    # =========================================================================
     # TABS 8..20: 13 Dedicated 10-Second Data Sheets (Ev01_10s .. Ev13_10s)
     # List ALL data by 10-second intervals for 40 minutes prior to t-0 (plus +10m post-trip)
     # =========================================================================

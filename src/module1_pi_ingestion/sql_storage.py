@@ -844,3 +844,110 @@ class SQLStorageManager:
             }
         finally:
             session.close()
+
+    def get_available_envelope_sensors(
+        self,
+        field_code: Optional[str] = None,
+        equipment_name: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """List all sensors with precomputed performance envelopes in DB,
+        plus recommended correlated (sensor_a, sensor_b) pairs for frontend dropdowns.
+        """
+        if self.engine is None:
+            return {"total_sensors": 0, "total_recommended_pairs": 0, "fields": [], "equipment": [], "sensors": [], "recommended_pairs": []}
+
+        from urllib.parse import quote
+
+        session = self.get_session()
+        try:
+            q = (
+                session.query(
+                    SensorCatalogRecord.id.label("sensor_id"),
+                    SensorCatalogRecord.sensor_name.label("sensor_name"),
+                    SensorCatalogRecord.af_path.label("af_path"),
+                    SensorCatalogRecord.is_top26_watchdog.label("is_top26_watchdog"),
+                    SensorCatalogRecord.watchdog_tier.label("watchdog_tier"),
+                    SubsystemRecord.name.label("subsystem"),
+                    PrecursorFamilyRecord.name.label("precursor_family"),
+                    FunctionalSubClusterRecord.name.label("sub_cluster"),
+                    EquipmentRecord.name.label("equipment"),
+                    FieldRecord.code.label("field"),
+                    SensorPerformanceEnvelopeRecord.x_axis_name.label("x_axis_name"),
+                    SensorPerformanceEnvelopeRecord.x_axis_unit.label("x_axis_unit"),
+                )
+                .join(
+                    SensorPerformanceEnvelopeRecord,
+                    SensorPerformanceEnvelopeRecord.sensor_id == SensorCatalogRecord.id,
+                )
+                .join(EquipmentRecord, SensorCatalogRecord.equipment_id == EquipmentRecord.id)
+                .join(FieldRecord, EquipmentRecord.field_id == FieldRecord.id)
+                .join(SubsystemRecord, SensorCatalogRecord.subsystem_id == SubsystemRecord.id)
+                .join(FunctionalSubClusterRecord, SensorCatalogRecord.sub_cluster_id == FunctionalSubClusterRecord.id)
+                .join(PrecursorFamilyRecord, FunctionalSubClusterRecord.family_id == PrecursorFamilyRecord.id)
+            )
+            if isinstance(field_code, str) and field_code.strip():
+                q = q.filter(func.lower(FieldRecord.code) == field_code.strip().lower())
+            if isinstance(equipment_name, str) and equipment_name.strip():
+                q = q.filter(func.lower(EquipmentRecord.name) == equipment_name.strip().lower())
+
+            rows = q.order_by(
+                SensorCatalogRecord.is_top26_watchdog.desc(),
+                SubsystemRecord.name.asc(),
+                SensorCatalogRecord.sensor_name.asc(),
+            ).all()
+
+            sensors_out = []
+            sensor_id_map = {}
+            fields_set = set()
+            equip_set = set()
+            for r in rows:
+                fields_set.add(r.field)
+                equip_set.add(r.equipment)
+                sensor_id_map[r.sensor_id] = (r.sensor_name, r.field, r.equipment)
+                sensors_out.append({
+                    "sensor_name": r.sensor_name,
+                    "field": r.field,
+                    "equipment": r.equipment,
+                    "subsystem": r.subsystem,
+                    "precursor_family": r.precursor_family,
+                    "sub_cluster": r.sub_cluster,
+                    "is_top26_watchdog": bool(r.is_top26_watchdog),
+                    "watchdog_tier": r.watchdog_tier,
+                    "x_axis_name": r.x_axis_name,
+                    "x_axis_unit": r.x_axis_unit,
+                })
+
+            # Fetch recommended correlated pairs whose sensors exist in sensor_id_map
+            pair_rows = (
+                session.query(SensorCorrelatedPairRecord)
+                .order_by(func.abs(SensorCorrelatedPairRecord.pearson_r).desc())
+                .all()
+            )
+            pairs_out = []
+            for pr in pair_rows:
+                if pr.sensor_a_id in sensor_id_map and pr.sensor_b_id in sensor_id_map:
+                    sa_name, f_code, eq_name = sensor_id_map[pr.sensor_a_id]
+                    sb_name, _, _ = sensor_id_map[pr.sensor_b_id]
+                    pairs_out.append({
+                        "field": f_code,
+                        "equipment": eq_name,
+                        "sensor_a": sa_name,
+                        "sensor_b": sb_name,
+                        "label": f"{sa_name} & {sb_name}",
+                        "pearson_r": round(float(pr.pearson_r), 4) if pr.pearson_r is not None else None,
+                        "spearman_rho": round(float(pr.spearman_rho), 4) if pr.spearman_rho is not None else None,
+                        "optimal_lag_sec": int(pr.optimal_lag_sec or 0),
+                        "coupling_remark": pr.coupling_remark,
+                        "endpoint": f"/module/envelope/{f_code.lower()}/{quote(sa_name, safe='')}/{quote(sb_name, safe='')}",
+                    })
+
+            return {
+                "total_sensors": len(sensors_out),
+                "total_recommended_pairs": len(pairs_out),
+                "fields": sorted(fields_set),
+                "equipment": sorted(equip_set),
+                "sensors": sensors_out,
+                "recommended_pairs": pairs_out,
+            }
+        finally:
+            session.close()
