@@ -22,6 +22,9 @@ erDiagram
     functional_sub_clusters ||--o{ sensors : "classifies"
     sensors ||--o| sensor_performance_envelopes : "has_2d_kde_envelope"
     sensors ||--o{ sensor_performance_envelopes : "x_axis_reference"
+    equipment ||--o{ sensor_pair_envelopes : "stores_2sensor_envelopes"
+    sensors ||--o{ sensor_pair_envelopes : "pair_x_axis_sensor_a"
+    sensors ||--o{ sensor_pair_envelopes : "pair_y_axis_sensor_b"
     equipment ||--o{ sensor_correlated_pairs : "tracks_pairs"
     sensors ||--o{ sensor_correlated_pairs : "sensor_a_precursor"
     sensors ||--o{ sensor_correlated_pairs : "sensor_b_partner"
@@ -127,6 +130,23 @@ erDiagram
         FLOAT y_max
         TEXT x_grid_json "JSON array[50] of X coordinates"
         TEXT y_grid_json "JSON array[50] of Y coordinates"
+        TEXT z_grid_json "JSON matrix[50][50] normalized 0.0..1.0"
+        DATETIME updated_at
+    }
+
+    sensor_pair_envelopes {
+        INTEGER id PK
+        INTEGER equipment_id FK "-> equipment.id"
+        INTEGER sensor_a_id FK "-> sensors.id (X-Axis Sensor A)"
+        INTEGER sensor_b_id FK "-> sensors.id (Y-Axis Sensor B)"
+        INTEGER grid_size "50 (50x50 Plotly contour grid)"
+        INTEGER sample_count "Running-state samples used for 2D KDE"
+        FLOAT x_min
+        FLOAT x_max
+        FLOAT y_min
+        FLOAT y_max
+        TEXT x_grid_json "JSON array[50] of Sensor A values"
+        TEXT y_grid_json "JSON array[50] of Sensor B values"
         TEXT z_grid_json "JSON matrix[50][50] normalized 0.0..1.0"
         DATETIME updated_at
     }

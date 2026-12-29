@@ -267,6 +267,33 @@ class SensorCorrelatedPairRecord(Base):
     )
 
 
+class SensorPairEnvelopeRecord(Base):
+    """Precomputed 2D KDE performance envelope directly between two sensors:
+    Sensor A (X-axis) vs. Sensor B (Y-axis), with normalized 50x50 density matrix Z (0.0..1.0).
+    """
+
+    __tablename__ = "sensor_pair_envelopes"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    equipment_id = Column(Integer, ForeignKey("equipment.id"), nullable=False, index=True)
+    sensor_a_id = Column(Integer, ForeignKey("sensors.id"), nullable=False, index=True)
+    sensor_b_id = Column(Integer, ForeignKey("sensors.id"), nullable=False, index=True)
+    grid_size = Column(Integer, nullable=False, default=50)
+    sample_count = Column(Integer, nullable=False, default=0)
+    x_min = Column(Float, nullable=False)
+    x_max = Column(Float, nullable=False)
+    y_min = Column(Float, nullable=False)
+    y_max = Column(Float, nullable=False)
+    x_grid_json = Column(Text, nullable=False)
+    y_grid_json = Column(Text, nullable=False)
+    z_grid_json = Column(Text, nullable=False)
+    updated_at = Column(DateTime, default=lambda: dt.datetime.now(dt.timezone.utc))
+
+    __table_args__ = (
+        UniqueConstraint("sensor_a_id", "sensor_b_id", name="uq_pair_envelope_a_b"),
+    )
+
+
 class SQLStorageManager:
     """Manages database connection and persistence of operating limits."""
 
@@ -731,9 +758,9 @@ class SQLStorageManager:
         sensor_b_name: str,
         equipment_name: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
-        """Retrieve precomputed 2D KDE performance envelope grids directly from DB
-        for a pair of sensors (Sensor A, Sensor B) in the format expected by
-        HybridPdM's custom_symbol/sym-perfenvelope.js.
+        """Retrieve precomputed 2-sensor 2D KDE performance envelope directly from DB:
+        Sensor A (X-axis) vs. Sensor B (Y-axis) with normalized 50x50 density matrix Z (0..1).
+        Automatically handles reversed pair lookup (B, A) by swapping x/y and transposing z.
         """
         if self.engine is None:
             return None
@@ -742,43 +769,33 @@ class SQLStorageManager:
 
         session = self.get_session()
         try:
-            def _fetch_sensor_env(s_query: str):
+            def _find_sensor(s_query: str):
                 q_norm = s_query.strip().lower()
                 q = (
                     session.query(
                         SensorCatalogRecord,
-                        SensorPerformanceEnvelopeRecord,
                         EquipmentRecord.name.label("equipment_name"),
                         EquipmentRecord.id.label("equipment_id"),
                         FieldRecord.code.label("field_code"),
-                    )
-                    .join(
-                        SensorPerformanceEnvelopeRecord,
-                        SensorPerformanceEnvelopeRecord.sensor_id == SensorCatalogRecord.id,
                     )
                     .join(EquipmentRecord, SensorCatalogRecord.equipment_id == EquipmentRecord.id)
                     .join(FieldRecord, EquipmentRecord.field_id == FieldRecord.id)
                     .filter(func.lower(FieldRecord.code) == field_code.strip().lower())
                 )
-                if equipment_name:
+                if isinstance(equipment_name, str) and equipment_name.strip():
                     q = q.filter(func.lower(EquipmentRecord.name) == equipment_name.strip().lower())
 
-                # Exact case-insensitive match on sensor_name first
                 exact = q.filter(func.lower(SensorCatalogRecord.sensor_name) == q_norm).first()
                 if exact:
                     return exact
-
-                # Fallback: underscore/hyphen normalized match
                 q_spaced = q_norm.replace("_", " ")
                 exact2 = q.filter(func.lower(SensorCatalogRecord.sensor_name) == q_spaced).first()
                 if exact2:
                     return exact2
-
-                # Fallback: full af_path match
                 return q.filter(func.lower(SensorCatalogRecord.af_path) == q_norm).first()
 
-            res_a = _fetch_sensor_env(sensor_a_name)
-            res_b = _fetch_sensor_env(sensor_b_name)
+            res_a = _find_sensor(sensor_a_name)
+            res_b = _find_sensor(sensor_b_name)
             if not res_a or not res_b:
                 missing = []
                 if not res_a:
@@ -787,10 +804,42 @@ class SQLStorageManager:
                     missing.append(sensor_b_name)
                 return {"_missing": missing}
 
-            s_a, env_a, eq_name, eq_id, f_code = res_a
-            s_b, env_b, _, _, _ = res_b
+            s_a, eq_name, eq_id, f_code = res_a
+            s_b, _, _, _ = res_b
 
-            # Lookup optional correlation metadata between (s_a, s_b) in either direction
+            # Check direct (A, B) or reversed (B, A) in sensor_pair_envelopes
+            env_rec = (
+                session.query(SensorPairEnvelopeRecord)
+                .filter(
+                    SensorPairEnvelopeRecord.sensor_a_id == s_a.id,
+                    SensorPairEnvelopeRecord.sensor_b_id == s_b.id,
+                )
+                .first()
+            )
+            swapped = False
+            if not env_rec:
+                env_rec = (
+                    session.query(SensorPairEnvelopeRecord)
+                    .filter(
+                        SensorPairEnvelopeRecord.sensor_a_id == s_b.id,
+                        SensorPairEnvelopeRecord.sensor_b_id == s_a.id,
+                    )
+                    .first()
+                )
+                if env_rec:
+                    swapped = True
+
+            if not env_rec:
+                return {"_missing": [f"pair({s_a.sensor_name}, {s_b.sensor_name})"]}
+
+            x_arr = json.loads(env_rec.x_grid_json)
+            y_arr = json.loads(env_rec.y_grid_json)
+            z_mat = json.loads(env_rec.z_grid_json)
+            if swapped:
+                x_arr, y_arr = y_arr, x_arr
+                z_mat = [list(row) for row in zip(*z_mat)]
+
+            # Lookup correlation metadata between (s_a, s_b)
             pair_rec = (
                 session.query(SensorCorrelatedPairRecord)
                 .filter(
@@ -819,27 +868,18 @@ class SQLStorageManager:
                 "field": f_code,
                 "equipment": eq_name,
                 "x_axis": {
-                    "name": env_a.x_axis_name,
-                    "unit": env_a.x_axis_unit,
-                },
-                "correlation": corr_meta,
-                "s1": {
                     "name": s_a.sensor_name,
                     "af_path": s_a.af_path,
-                    "grid": {
-                        "x": json.loads(env_a.x_grid_json),
-                        "y": json.loads(env_a.y_grid_json),
-                        "z": json.loads(env_a.z_grid_json),
-                    },
                 },
-                "s2": {
+                "y_axis": {
                     "name": s_b.sensor_name,
                     "af_path": s_b.af_path,
-                    "grid": {
-                        "x": json.loads(env_b.x_grid_json),
-                        "y": json.loads(env_b.y_grid_json),
-                        "z": json.loads(env_b.z_grid_json),
-                    },
+                },
+                "correlation": corr_meta,
+                "grid": {
+                    "x": x_arr,
+                    "y": y_arr,
+                    "z": z_mat,
                 },
             }
         finally:
@@ -917,29 +957,35 @@ class SQLStorageManager:
                     "x_axis_unit": r.x_axis_unit,
                 })
 
-            # Fetch recommended correlated pairs whose sensors exist in sensor_id_map
-            pair_rows = (
-                session.query(SensorCorrelatedPairRecord)
-                .order_by(func.abs(SensorCorrelatedPairRecord.pearson_r).desc())
-                .all()
-            )
+            # Fetch all precomputed direct 2-sensor pair envelopes + attach correlation metadata
+            env_pairs = session.query(SensorPairEnvelopeRecord).all()
+            corr_lookup = {}
+            for pr in session.query(SensorCorrelatedPairRecord).all():
+                corr_lookup[(pr.sensor_a_id, pr.sensor_b_id)] = pr
+                corr_lookup[(pr.sensor_b_id, pr.sensor_a_id)] = pr
+
             pairs_out = []
-            for pr in pair_rows:
-                if pr.sensor_a_id in sensor_id_map and pr.sensor_b_id in sensor_id_map:
-                    sa_name, f_code, eq_name = sensor_id_map[pr.sensor_a_id]
-                    sb_name, _, _ = sensor_id_map[pr.sensor_b_id]
+            for ep in env_pairs:
+                if ep.sensor_a_id in sensor_id_map and ep.sensor_b_id in sensor_id_map:
+                    sa_name, f_code, eq_name = sensor_id_map[ep.sensor_a_id]
+                    sb_name, _, _ = sensor_id_map[ep.sensor_b_id]
+                    pr = corr_lookup.get((ep.sensor_a_id, ep.sensor_b_id))
+                    rp = round(float(pr.pearson_r), 4) if (pr and pr.pearson_r is not None) else None
+                    rs = round(float(pr.spearman_rho), 4) if (pr and pr.spearman_rho is not None) else None
                     pairs_out.append({
                         "field": f_code,
                         "equipment": eq_name,
                         "sensor_a": sa_name,
                         "sensor_b": sb_name,
-                        "label": f"{sa_name} & {sb_name}",
-                        "pearson_r": round(float(pr.pearson_r), 4) if pr.pearson_r is not None else None,
-                        "spearman_rho": round(float(pr.spearman_rho), 4) if pr.spearman_rho is not None else None,
-                        "optimal_lag_sec": int(pr.optimal_lag_sec or 0),
-                        "coupling_remark": pr.coupling_remark,
+                        "label": f"{sa_name} vs {sb_name}",
+                        "pearson_r": rp,
+                        "spearman_rho": rs,
+                        "optimal_lag_sec": int(pr.optimal_lag_sec or 0) if pr else 0,
+                        "coupling_remark": pr.coupling_remark if pr else "Direct 2-Sensor Pair Envelope",
                         "endpoint": f"/module/envelope/{f_code.lower()}/{quote(sa_name, safe='')}/{quote(sb_name, safe='')}",
                     })
+
+            pairs_out.sort(key=lambda x: abs(x["pearson_r"]) if x["pearson_r"] is not None else 0.0, reverse=True)
 
             return {
                 "total_sensors": len(sensors_out),

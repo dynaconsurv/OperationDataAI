@@ -508,8 +508,10 @@ def get_performance_envelope_data(
     sensor_b: str,
     equipment: Optional[str] = Query(None, description="Optional equipment filter (e.g., GT-2420A)"),
 ) -> Dict[str, Any]:
-    """Serve precomputed 2D KDE Performance Envelope JSON directly from operating_limits.db
-    for rendering dual-axis contour charts in PI Vision (custom_symbol/sym-perfenvelope.js).
+    """Serve direct 2-sensor 2D KDE Performance Envelope JSON directly from operating_limits.db:
+      - x_axis (grid.x): Sensor A
+      - y_axis (grid.y): Sensor B
+      - grid.z: 50x50 normalized density matrix (0.0..1.0) for Green/Yellow/Red contour shading
 
     Example:
       GET /module/envelope/borf/Exhaust%20Temperature%207/Exhaust%20Temperature%206
