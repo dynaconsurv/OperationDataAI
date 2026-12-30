@@ -692,14 +692,12 @@ class SQLStorageManager:
         field_code: str,
         equipment_name: str,
         random_anomaly_range: Tuple[int, int] = (1, 2),
-    ) -> Optional[Dict[str, Dict[str, Dict[str, Dict[str, int]]]]]:
-        """Build 4-level nested JSON hierarchy for the Sunburst visualization module:
+    ) -> Optional[Dict[str, Dict[str, Dict[str, int]]]]:
+        """Build 3-level nested JSON hierarchy for the Sunburst visualization module:
         {
           "<Precursor Family>": {
-            "<Functional Sub-Cluster>": {
-              "<Subsystem>": {
-                "<Sensor Name>": <anomaly_count>
-              }
+            "<Subsystem>": {
+              "<Sensor Name>": <anomaly_count>
             }
           }
         }
@@ -713,7 +711,6 @@ class SQLStorageManager:
             rows = (
                 session.query(
                     PrecursorFamilyRecord.name.label("family_name"),
-                    FunctionalSubClusterRecord.name.label("sub_cluster_name"),
                     SubsystemRecord.name.label("subsystem_name"),
                     SensorCatalogRecord.sensor_name.label("sensor_name"),
                 )
@@ -728,7 +725,6 @@ class SQLStorageManager:
                 )
                 .order_by(
                     PrecursorFamilyRecord.code.asc(),
-                    FunctionalSubClusterRecord.name.asc(),
                     SubsystemRecord.name.asc(),
                     SensorCatalogRecord.catalog_no.asc(),
                     SensorCatalogRecord.sensor_name.asc(),
@@ -740,11 +736,10 @@ class SQLStorageManager:
                 return None
 
             low, high = random_anomaly_range
-            sunburst: Dict[str, Dict[str, Dict[str, Dict[str, int]]]] = {}
-            for family_name, sub_cluster_name, subsystem_name, sensor_name in rows:
+            sunburst: Dict[str, Dict[str, Dict[str, int]]] = {}
+            for family_name, subsystem_name, sensor_name in rows:
                 fam_dict = sunburst.setdefault(family_name, {})
-                subcl_dict = fam_dict.setdefault(sub_cluster_name, {})
-                subsys_dict = subcl_dict.setdefault(subsystem_name, {})
+                subsys_dict = fam_dict.setdefault(subsystem_name, {})
                 subsys_dict[sensor_name] = random.randint(low, high)
 
             return sunburst

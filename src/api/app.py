@@ -450,8 +450,8 @@ def get_module_visualization_data(
 
     Example: GET /module/sunburst/borf/GT-2420A
 
-    Returns a 4-level nested dictionary:
-      Precursor Family -> Functional Sub-Cluster -> Subsystem -> Sensor Name: anomaly_count
+    Returns a 3-level nested dictionary:
+      Precursor Family -> Subsystem -> Sensor Name: anomaly_count
     (Currently returns placeholder random counts 1-2 per sensor until live count query is attached.)
     """
     global config_manager
